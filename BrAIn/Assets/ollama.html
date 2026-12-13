@@ -16,7 +16,7 @@
 </script>
 <style>
 /*@THEME*/
-  :root { --ok: #6fe0c6; --bad: #ff9aa3; --warn: #ffcf7a; }
+  :root { --ok: #6bd49a; --bad: #ff9aa3; --warn: #ffcf7a; }
 
   /* ---- reset for this page's controls (theme.css leaves buttons/inputs native) ---- */
   button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; text-align: inherit; }
@@ -30,13 +30,15 @@
 
   /* ---- header ---- */
   .head { display: flex; align-items: center; gap: 10px; flex: none; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
-  .head .logo { font-size: 18px; }
   .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--dim); transition: background .2s, box-shadow .2s; }
   .dot.ok { background: var(--ok); box-shadow: 0 0 9px rgba(111,224,198,.65); }
   .dot.bad { background: var(--bad); box-shadow: 0 0 9px rgba(255,154,163,.55); }
   .dot.busy { background: var(--warn); box-shadow: 0 0 9px rgba(255,207,122,.6); animation: pulse 1.3s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
   .sp { flex: 1; }
+  .head .spark { width: 16px; height: 16px; color: var(--ac); }
+  .ttl { font-size: 15px; font-weight: 650; color: var(--ink); letter-spacing: -.1px; }
+  .ttl span { margin-left: 6px; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 600; color: var(--mut); background: var(--glass-hi); vertical-align: 1px; }
   .ib { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 10px; color: var(--mut); transition: background .15s, color .15s; }
   .ib:hover:not(:disabled) { background: var(--glass-hi); color: var(--ink); }
   .ib.on { background: var(--glass-hi); color: var(--ac); }
@@ -79,8 +81,8 @@
   #log { flex: 1; min-width: 0; overflow-y: auto; overflow-x: hidden; padding: 16px 4px 10px 0; display: flex; flex-direction: column; gap: 14px; }
   .m { min-width: 0; font-size: 14px; line-height: 1.62; word-break: break-word; animation: pop .22s cubic-bezier(.16,1,.3,1) both; }
   @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-  .m.user { align-self: flex-end; max-width: 88%; padding: 9px 14px; white-space: pre-wrap; border-radius: 16px 16px 5px 16px;
-    background: hsl(var(--h) 70% 55% / .24); border: 1px solid hsl(var(--h) 100% 74% / .28); }
+  .m.user { align-self: flex-end; max-width: 88%; padding: 10px 14px; white-space: pre-wrap; border-radius: 16px 16px 6px 16px;
+    background: #2b2724; }
   .m.assistant { align-self: stretch; padding: 0 2px; }
   .m.note { align-self: center; padding: 3px 11px; border-radius: 99px; font-size: 12px; line-height: 1.5; color: var(--mut); background: var(--glass); }
   .m.error { align-self: stretch; display: flex; gap: 10px; align-items: flex-start; padding: 10px 13px; border-radius: 12px; font-size: 13px; line-height: 1.55;
@@ -136,9 +138,11 @@
   .think.open .think-b { display: block; }
 
   /* tool steps */
-  .steps { align-self: stretch; display: flex; flex-direction: column; gap: 1px; animation: pop .22s ease both; }
-  .tool-h { display: flex; align-items: center; gap: 9px; width: 100%; padding: 5px 8px; border-radius: 9px; font-size: 12.5px; color: var(--mut); transition: background .15s; }
-  .tool-h:hover { background: var(--glass); }
+  .steps { align-self: stretch; display: flex; flex-direction: column; gap: 1px; padding: 5px; border-radius: 14px;
+    background: #141210; border: 1px solid rgba(255,255,255,.06); animation: pop .22s ease both; }
+  .tool-h { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 0 9px; border-radius: 10px; font-size: 12.5px; color: var(--mut);
+    transition: background .2s cubic-bezier(.2,.8,.2,1); }
+  .tool-h:hover { background: rgba(255,255,255,.04); }
   .ti { width: 15px; height: 15px; flex: none; display: grid; place-items: center; }
   .ti .i { width: 14px; height: 14px; stroke-width: 2.2; }
   .tool .tn { flex: none; font-weight: 650; color: var(--ink); }
@@ -171,9 +175,8 @@
 
   /* empty state */
   .empty { margin: auto; width: 100%; max-width: 440px; padding: 12px 2px 24px; text-align: center; }
-  .emblem { width: 48px; height: 48px; margin: 0 auto 16px; display: grid; place-items: center; border-radius: 15px; color: #fff;
-    background: linear-gradient(135deg, hsl(var(--h) 80% 64%), hsl(calc(var(--h) - 40) 70% 56%));
-    box-shadow: 0 12px 30px -8px hsl(var(--h) 90% 60% / .65), inset 0 1px 0 rgba(255,255,255,.28); }
+  .emblem { width: 48px; height: 48px; margin: 0 auto 16px; display: grid; place-items: center; border-radius: 15px;
+    color: var(--ac); background: hsl(var(--h) 100% 74% / .14); }
   .emblem .i { width: 22px; height: 22px; }
   .empty h1 { font-size: 20px; font-weight: 700; letter-spacing: -.25px; margin-bottom: 7px; }
   .empty p { margin: 0 auto 20px; max-width: 360px; font-size: 13px; line-height: 1.65; color: var(--mut); }
@@ -182,14 +185,14 @@
     background: var(--glass); border: 1px solid var(--line); transition: background .15s, border-color .15s, transform .1s; }
   .sugg button span { flex: 1; min-width: 0; }
   .sugg button .i { width: 15px; height: 15px; color: var(--dim); transition: color .15s, transform .15s; }
-  .sugg button:hover { background: var(--glass-hi); border-color: hsl(var(--h) 100% 74% / .32); }
+  .sugg button:hover { background: var(--glass-hi); border-color: rgba(255,255,255,.12); }
   .sugg button:hover .i { color: var(--ac); transform: translateX(2px); }
   .sugg button:active { transform: scale(.985); }
 
   /* ---- composer ---- */
-  .composer { flex: none; margin-top: 6px; padding: 11px 10px 9px 14px; border-radius: 16px; background: rgba(0,0,0,.3); border: 1px solid var(--line);
-    box-shadow: 0 10px 30px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.04); transition: border-color .15s, box-shadow .15s; }
-  .composer:focus-within { border-color: hsl(var(--h) 100% 74% / .45); box-shadow: 0 0 0 3px hsl(var(--h) 100% 74% / .1), 0 10px 30px rgba(0,0,0,.25); }
+  .composer { flex: none; margin-top: 6px; padding: 11px 8px 8px 14px; border-radius: 14px; background: #221f1c; border: 1px solid rgba(255,255,255,.07);
+    transition: border-color .25s, box-shadow .25s; }
+  .composer:focus-within { border-color: hsl(var(--h) 100% 74% / .5); box-shadow: 0 0 0 4px hsl(var(--h) 100% 74% / .12); }
   #msg { display: block; width: 100%; resize: none; border: 0; border-radius: 0; background: transparent; padding: 2px 0; margin-right: 4px;
     font: 14px/1.55 var(--font); min-height: 24px; max-height: 190px; }
   #msg::placeholder { color: var(--dim); }
@@ -203,26 +206,29 @@
   #model:hover { color: var(--ink); background-color: var(--glass-hi); }
   #model:focus-visible { border-color: hsl(var(--h) 100% 74% / .5); outline: none; }
   #model:disabled { opacity: .5; cursor: default; }
-  #go { width: 34px; height: 34px; margin-left: auto; flex: none; display: grid; place-items: center; border-radius: 50%; color: #fff;
-    background: linear-gradient(120deg, hsl(var(--h) 80% 64%), hsl(calc(var(--h) - 40) 70% 56%));
-    box-shadow: 0 6px 16px -6px hsl(var(--h) 90% 60% / .75), inset 0 1px 0 rgba(255,255,255,.25); transition: filter .15s, transform .1s, opacity .15s; }
+  #go { width: 34px; height: 34px; margin-left: auto; flex: none; display: grid; place-items: center; border-radius: 11px; color: #161412;
+    background: hsl(var(--h) 100% 74%); transition: filter .22s cubic-bezier(.2,.8,.2,1), transform .18s cubic-bezier(.2,.8,.2,1), opacity .2s; }
   #go:hover:not(:disabled) { filter: brightness(1.1); }
   #go:active:not(:disabled) { transform: scale(.93); }
-  #go:disabled { opacity: .3; filter: saturate(.3); box-shadow: none; }
+  #go:disabled { opacity: .3; filter: saturate(.3); }
   #go .i { width: 17px; height: 17px; stroke-width: 2.3; }
   #go .i-stop { display: none; } #go.stop .i-stop { display: block; } #go.stop .i-send { display: none; }
-  #go.stop { background: linear-gradient(120deg, #ff6b81, #e04860); box-shadow: 0 6px 16px -6px rgba(255,90,110,.75), inset 0 1px 0 rgba(255,255,255,.25); }
+  #go.stop { background: #ff8a94; color: #2a0a0e; }
   .khint { flex: none; margin-top: 9px; text-align: center; font-size: 11px; color: var(--dim); line-height: 1.4; }
   .khint kbd { padding: 0 5px; font-size: 10.5px; }
   .nudge { animation: nudge .38s ease; }
   @keyframes nudge { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
+
+  /* ---- docked side panel: a flat card surface, no aurora ---- */
+  html.side, html.side body { background: #1a1715; }
+  html.side body::before { display: none; }
+  html.side .head { border-bottom-color: rgba(255,255,255,.06); }
 
   /* ---- compact: side panel or narrow window ---- */
   html.compact body { padding-left: 12px; padding-right: 12px; padding-bottom: 12px; }
   html.side body { padding-top: 10px; }
   html.compact .wrap { max-width: none; }
   html.compact .head { padding-bottom: 10px; }
-  html.compact .head .logo { font-size: 15px; letter-spacing: 1.4px; }
   html.compact .grid { grid-template-columns: 1fr; }
   html.compact .m { font-size: 13.5px; }
   html.compact .m.user { max-width: 92%; }
@@ -249,13 +255,15 @@
   <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5v.01"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M5 12l7 7 7-7"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3c.7 4.4 2.7 6.7 7.8 7.7-5.1 1-7.1 3.3-7.8 7.7-.7-4.4-2.7-6.7-7.8-7.7 5.1-1 7.1-3.3 7.8-7.7Z" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-pointer" viewBox="0 0 24 24"><path d="M4 4l7.5 17 2.4-7.1L21 11.5 4 4z"/></symbol>
 </svg>
 
 <div class="wrap">
   <div class="head">
     <span class="dot" id="dot" title="Checking…"></span>
-    <div class="logo">OLLAMA</div>
+    <svg class="i spark" aria-hidden="true"><use href="#i-spark"/></svg>
+    <div class="ttl">Agent <span>Ollama</span></div>
     <span class="sp"></span>
     <button class="ib" id="gear" title="Connection settings" aria-label="Connection settings" aria-expanded="false"><svg class="i"><use href="#i-sliders"/></svg></button>
     <button class="ib" id="clear" title="New chat" aria-label="New chat" disabled><svg class="i"><use href="#i-newchat"/></svg></button>

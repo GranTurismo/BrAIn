@@ -146,13 +146,12 @@ internal static partial class WkBar
         var b = ObjC.SendRect(content, ObjC.Sel("bounds"));
         if (b.W <= 0 || b.H <= BarHeight) return;
 
-        // pages: everything below the strip, minus the side panel when it is open
+        // pages: a card below the strip, left of the side panel's card when it is open (see WkFrame)
         // (no-op resizes are skipped — each one re-lays-out a page)
         var sideW = SideWidth(b.W);
-        WkTabs.ApplyFrame(new MacWindow.CGRect { X = 0, Y = 0, W = b.W - sideW, H = b.H - BarHeight });
+        WkTabs.ApplyFrame(WkFrame.PageRect(b, sideW));
         if (_side != IntPtr.Zero)
-            ObjC.SendRectArg(_side, ObjC.Sel("setFrame:"),
-                new MacWindow.CGRect { X = b.W - sideW, Y = 0, W = sideW, H = b.H - BarHeight });
+            ObjC.SendRectArg(_side, ObjC.Sel("setFrame:"), WkFrame.SideRect(b, sideW));
 
         var full = _mode == "full";
         double barH = BarHeight;
@@ -236,10 +235,11 @@ internal static partial class WkBar
         if (us != IntPtr.Zero) ObjC.Send(ucc, ObjC.Sel("addUserScript:"), us);
 
         var b = ObjC.SendRect(content, ObjC.Sel("bounds"));
-        var frame = new MacWindow.CGRect { X = Math.Max(0, b.W - SidePanelWidth), Y = 0, W = SidePanelWidth, H = Math.Max(1, b.H - BarHeight) };
+        var frame = WkFrame.SideRect(b, Math.Min(SidePanelWidth, b.W));
         var wv = SendRectObj(ObjC.Send(ObjC.GetClass("WKWebView"), ObjC.Sel("alloc")),
             ObjC.Sel("initWithFrame:configuration:"), frame, cfg);
         if (wv == IntPtr.Zero) return false;
+        WkFrame.Round(wv);
         ObjC.SendNInt(wv, ObjC.Sel("setAutoresizingMask:"), 17); // stick to the right edge, follow window height
         ObjC.SendNInt(wv, ObjC.Sel("setHidden:"), 1);
         // below the bar view so the bar's popovers still paint over the panel

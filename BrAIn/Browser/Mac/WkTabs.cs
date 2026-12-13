@@ -173,6 +173,7 @@ internal static partial class WkTabs
     internal static void SetBootstrap(IntPtr bootView)
     {
         _boot = bootView;
+        WkFrame.Round(bootView);
         // Wrap its UIDelegate before tab views are made: Create copies the
         // bootstrap delegate, so every view inherits the popup handler too.
         try { WkPopup.Install(bootView); } catch { }
@@ -183,12 +184,11 @@ internal static partial class WkTabs
     internal static IntPtr BootstrapNavDelegate =>
         _boot == IntPtr.Zero ? IntPtr.Zero : ObjC.Send(_boot, ObjC.Sel("navigationDelegate"));
 
-    /// <summary>Frame of the page area: everything below the toolbar strip.</summary>
+    /// <summary>Frame of the page area: the card below the toolbar strip (see <see cref="WkFrame"/>).</summary>
     private static MacWindow.CGRect PageFrame(IntPtr content)
     {
         var b = ObjC.SendRect(content, ObjC.Sel("bounds"));
-        var bar = WkBar.BarHeight;
-        return new MacWindow.CGRect { X = 0, Y = 0, W = Math.Max(1, b.W - WkBar.SideWidth(b.W)), H = Math.Max(1, b.H - bar) };
+        return WkFrame.PageRect(b, WkBar.SideWidth(b.W));
     }
 
     /// <summary>Creates a hidden web view for a tab and adds it under the toolbar.</summary>
@@ -267,6 +267,7 @@ internal static partial class WkTabs
         if (aqua != IntPtr.Zero) ObjC.Send(wv, ObjC.Sel("setAppearance:"), aqua);
         ObjC.SendNInt(wv, ObjC.Sel("setAutoresizingMask:"), 18); // width + height follow the window
         ObjC.SendNInt(wv, ObjC.Sel("setHidden:"), 1);
+        WkFrame.Attach(wv); // a rounded card, square while in element fullscreen
         if (zoomPct != 100) SetZoom(wv, zoomPct);
 
         // The controller (ucc) holds the handler; our +1 refs are no longer needed.
@@ -396,6 +397,7 @@ internal static partial class WkTabs
             void Remove()
             {
                 if (_shown == view) _shown = IntPtr.Zero; // never touch it again once released
+                WkFrame.Detach(view);
                 try { ObjC.Send(view, ObjC.Sel("removeFromSuperview")); ObjC.Send(view, ObjC.Sel("release")); } catch { }
             }
             if (onScreen) Later!((int)(FadeSecs * 1000) + 40 + (waiting ? PaintWaitMs : 0), Remove);
@@ -815,8 +817,9 @@ internal static partial class WkTabs
     /// <summary>Window background behind transparent/blank pages — the app's dark theme colour.</summary>
     internal static void SetWindowBackground(IntPtr nsWindow)
     {
+        // the toolbar's colour: in split mode it is also the margin around the page card
         var color = ObjC.SendDouble4(ObjC.GetClass("NSColor"), ObjC.Sel("colorWithSRGBRed:green:blue:alpha:"),
-            0x11 / 255.0, 0x0f / 255.0, 0x0d / 255.0, 1.0);
+            WkFrame.Chrome.R, WkFrame.Chrome.G, WkFrame.Chrome.B, 1.0);
         if (color != IntPtr.Zero) ObjC.Send(nsWindow, ObjC.Sel("setBackgroundColor:"), color);
     }
 }

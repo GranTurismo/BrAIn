@@ -28,6 +28,7 @@ internal static unsafe partial class LinuxBar
 
     internal static bool Exists => _bar != IntPtr.Zero;
     internal static IntPtr BarView => _bar;
+    internal static IntPtr SideView => _side;
     internal static bool SideExists => _side != IntPtr.Zero;
     internal static bool SideOpen => _sideOpen;
 
@@ -123,6 +124,7 @@ internal static unsafe partial class LinuxBar
             }
             else Gtk.gtk_widget_hide(_side);
         }
+        LinuxWindow.SyncCorners(); // the side panel's rounded corners come and go with it
 
         if (DebugBar)
             GLib.Every(600, () =>
@@ -260,5 +262,6 @@ internal static unsafe partial class LinuxBar
     internal static void HideSideForFullscreen()
     {
         if (_side != IntPtr.Zero) Gtk.gtk_widget_hide(_side);
+        LinuxWindow.SyncCorners();
     }
 }

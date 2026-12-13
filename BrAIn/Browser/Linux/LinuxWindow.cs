@@ -9,9 +9,11 @@ namespace BrAIn.Browser.Linux;
 ///
 ///   GtkWindow
 ///    └ GtkOverlay
-///        ├ (main)    GtkBox  — top margin = toolbar height
+///        ├ (main)    GtkBox  — top margin = toolbar height; PageInset on the other sides and between its children
+///        │             (the floating page: the pages sit as a card on the toolbar's colour)
 ///        │             ├ GtkStack  one web view per tab (only the shown one is visible)
 ///        │             └ side panel view (Ollama), hidden until opened
+///        ├ (overlays) corner caps — 12 px toolbar-coloured quarter circles on the page / side panel corners
 ///        └ (overlay) toolbar view — transparent, sits on top; grows over the page for popovers
 ///
 /// Photino's own view is kept (hidden): Photino still holds a pointer to it.
@@ -20,6 +22,10 @@ namespace BrAIn.Browser.Linux;
 internal static unsafe partial class LinuxWindow
 {
     internal const double BarHeight = 46;
+    /// <summary>Margin around the page card (and between it and the side panel). GTK 3 cannot clip a web view to a
+    /// radius, so the rounded corners are caps drawn over the card's corners (see <see cref="AddCorners"/>).</summary>
+    internal const int PageInset = 8;
+    private const int CornerRadius = 12;
 
     private static IntPtr _win, _boot, _overlay, _row, _pages;
     private static bool _built;
@@ -96,7 +102,7 @@ internal static unsafe partial class LinuxWindow
 
         // the toolbar and the page area both want the dark app colour behind them (see theme.css)
         Gtk.gtk_widget_set_name(win, "brain-window");
-        Gtk.AddAppCss(win, "#brain-window{background-color:#110f0d;}");
+        Gtk.AddAppCss(win, "#brain-window{background-color:#161412;}");
 
         var parent = Gtk.gtk_widget_get_parent(boot);
         GLib.g_object_ref(boot);
@@ -110,6 +116,7 @@ internal static unsafe partial class LinuxWindow
         Gtk.gtk_widget_set_hexpand(_pages, 1);
         Gtk.gtk_widget_set_vexpand(_pages, 1);
         Gtk.gtk_widget_set_margin_top(_row, _strip);
+        SetCardMargins(_strip > 0); // --no-toolbar windows keep the whole window for the page
 
         Gtk.gtk_box_pack_start(_row, _pages, 1, 1, 0);
         Gtk.gtk_box_pack_start(_row, boot, 0, 0, 0); // hidden; Photino keeps a pointer to it
@@ -124,6 +131,7 @@ internal static unsafe partial class LinuxWindow
         Gtk.gtk_widget_show(_pages);
         Gtk.gtk_widget_show(_overlay);
         Gtk.gtk_widget_hide(boot);
+        if (_strip > 0) AddCorners(win); // before the toolbar's overlay, so its popovers paint over them
 
         if (!string.IsNullOrEmpty(iconPng) && File.Exists(iconPng))
             Gtk.gtk_window_set_icon_from_file(win, iconPng, out _);
@@ -212,7 +220,10 @@ internal static unsafe partial class LinuxWindow
     {
         try
         {
-            if (widget == IntPtr.Zero || widget != _barBox) return 0;
+            if (widget == IntPtr.Zero) return 0;
+            var cap = Array.IndexOf(_caps, widget);
+            if (cap >= 0) return PlaceCorner(overlay, cap, rect);
+            if (widget != _barBox) return 0;
             var w = Gtk.gtk_widget_get_allocated_width(overlay);
             var h = Gtk.gtk_widget_get_allocated_height(overlay);
             if (w <= 1 || h <= 1) return 0;
@@ -236,11 +247,88 @@ internal static unsafe partial class LinuxWindow
     {
         if (_row == IntPtr.Zero) return;
         Gtk.gtk_widget_set_margin_top(_row, hidden ? 0 : _strip);
+        SetCardMargins(!hidden && _strip > 0);
+        _chromeHidden = hidden;
+        SyncCorners();
         if (_barBox != IntPtr.Zero)
         {
             if (hidden) Gtk.gtk_widget_hide(_barBox); else Gtk.gtk_widget_show(_barBox);
         }
         if (hidden && LinuxBar.SideExists) LinuxBar.HideSideForFullscreen();
+    }
+
+    // ------------------------------------------------------------------ rounded corners
+
+    // page card TL, TR, BL, BR, then the side panel's card in the same order
+    private static readonly IntPtr[] _caps = new IntPtr[8];
+    private static readonly string[] CapNames = ["tl", "tr", "bl", "br"];
+    private static bool _chromeHidden;
+
+    /// <summary>Eight small boxes in the overlay, each painted (CSS) as a toolbar-coloured quarter circle outside a 12 px
+    /// arc, so the page card and the side panel read as rounded cards. They take no input (pass-through), sit under the
+    /// toolbar's overlay and never resize a web view.</summary>
+    private static void AddCorners(IntPtr win)
+    {
+        var css = new System.Text.StringBuilder();
+        // where the arc's centre sits inside each 12 px box: the card's inner side
+        string[] at = ["100% 100%", "0 100%", "100% 0", "0 0"];
+        // 11.4 → 12.4 px: a one-pixel soft edge (CornerRadius = 12), written out so no locale can turn the dot into a comma
+        for (var i = 0; i < 4; i++)
+            css.Append("#brain-cap-" + CapNames[i] + "{background-image:radial-gradient(circle at " + at[i] +
+                       ", transparent 11.4px, #161412 12.4px);}");
+        Gtk.AddAppCss(win, css.ToString());
+        for (var i = 0; i < _caps.Length; i++)
+        {
+            var box = Gtk.gtk_box_new(Gtk.Horizontal, 0);
+            Gtk.gtk_widget_set_name(box, "brain-cap-" + CapNames[i % 4]);
+            Gtk.gtk_overlay_add_overlay(_overlay, box);
+            Gtk.gtk_overlay_set_overlay_pass_through(_overlay, box, 1);
+            _caps[i] = box;
+        }
+        SyncCorners();
+    }
+
+    /// <summary>Shows the page card's corners while the toolbar is, and the side panel's while the panel is open.
+    /// Called after anything that shows or hides either (fullscreen, the side panel, a too-narrow window).</summary>
+    internal static void SyncCorners()
+    {
+        if (_caps[0] == IntPtr.Zero) return;
+        var on = _strip > 0 && !_chromeHidden;
+        var side = LinuxBar.SideView;
+        var sideOn = on && side != IntPtr.Zero && Gtk.gtk_widget_get_visible(side) != 0;
+        for (var i = 0; i < _caps.Length; i++)
+        {
+            if (i < 4 ? on : sideOn) Gtk.gtk_widget_show(_caps[i]);
+            else Gtk.gtk_widget_hide(_caps[i]);
+        }
+    }
+
+    /// <summary>A corner box's rectangle in the overlay: the matching corner of the page stack or the side panel, as GTK
+    /// allocated them a moment ago (the overlay lays its main child out before its overlays).</summary>
+    private static int PlaceCorner(IntPtr overlay, int cap, IntPtr rect)
+    {
+        var target = cap < 4 ? _pages : LinuxBar.SideView;
+        if (target == IntPtr.Zero) return 0;
+        var tw = Gtk.gtk_widget_get_allocated_width(target);
+        var th = Gtk.gtk_widget_get_allocated_height(target);
+        if (tw < 2 * CornerRadius || th < 2 * CornerRadius) return 0;
+        if (Gtk.gtk_widget_translate_coordinates(target, overlay, 0, 0, out var x, out var y) == 0) return 0;
+        var corner = cap % 4;
+        Marshal.WriteInt32(rect, 0, corner is 1 or 3 ? x + tw - CornerRadius : x);
+        Marshal.WriteInt32(rect, 4, corner >= 2 ? y + th - CornerRadius : y);
+        Marshal.WriteInt32(rect, 8, CornerRadius);
+        Marshal.WriteInt32(rect, 12, CornerRadius);
+        return 1;
+    }
+
+    /// <summary>The page card's margins (sides, bottom, gap to the side panel); off in fullscreen and without a toolbar.</summary>
+    private static void SetCardMargins(bool on)
+    {
+        var m = on ? PageInset : 0;
+        Gtk.gtk_widget_set_margin_start(_row, m);
+        Gtk.gtk_widget_set_margin_end(_row, m);
+        Gtk.gtk_widget_set_margin_bottom(_row, m);
+        Gtk.gtk_box_set_spacing(_row, m);
     }
 
     /// <summary>Hides Photino's own view (it only exists to host the window) and lets go of its web process: the view
@@ -259,7 +347,7 @@ internal static unsafe partial class LinuxWindow
     }
 
     /// <summary>Window background behind transparent / blank pages — the app's dark theme colour.</summary>
-    internal static void SetBackground(IntPtr win) => Gtk.AddAppCss(win, "#brain-window{background-color:#110f0d;}");
+    internal static void SetBackground(IntPtr win) => Gtk.AddAppCss(win, "#brain-window{background-color:#161412;}");
 
     // ---------------------------------------------------------------- window state
 

@@ -2,6 +2,35 @@
 
 All notable changes to BrAIn. Releases and installers: https://github.com/GranTurismo/BrAIn/releases
 
+## 1.13.0 — 2026-12-13
+
+**Scope:** **every platform** (macOS, Windows, Linux) gets the new look: toolbar, command palette, new tab page and agent
+panel. The floating page differs per platform: on **macOS** and **Linux** the page is a rounded card set in from the
+window's edges; on **Windows** the page keeps the full width and gets rounded top corners under the toolbar (there the
+window's minimize / maximize / close buttons and resize edges live inside the page, so an inset would move them).
+
+### Added
+- **A refined, calmer design.** One flat toolbar row:
+  - The address field always keeps room (about 380 px) and slides over the tabs while you type. When tabs run out of
+    space, the inactive ones shrink to their icons and the active one keeps its title; an overflowing tab strip scrolls
+    and fades at its edges.
+  - A **⌘K** (Ctrl K) button in the address field opens the command palette.
+  - An **Agent** button opens the built-in agent side panel; its dot pulses while an agent is working. It can be hidden
+    in Customize toolbar.
+- **Floating page (macOS, Linux).** The page sits as a rounded card on the toolbar's colour, and the agent side panel
+  is a second card beside it. A video in fullscreen is not rounded (macOS).
+- **New tab page:** a large wordmark, a roomier search field, quick-action pills, Recent tiles and the MCP status pill.
+- **Command palette and agent side panel** restyled to match: a quieter palette, and a panel with a header, solid
+  message bubbles and a new message box and send button.
+- Smoother motion: one set of easing curves across the toolbar, palette and panels; animations only move and fade.
+
+### Changed
+- The accent colour is always BrAIn's ember orange; it no longer changes with each website.
+- Sites without a favicon show a soft-coloured tile with a dark letter instead of a saturated one.
+
+### Fixed
+- Hiding **Site scripts** in Customize toolbar now survives a restart.
+
 ## 1.12.1 — 2026-11-25
 
 **Scope:** **macOS** only has a behaviour change (agent clicks); Windows and Linux already kept agent clicks inside the

@@ -215,7 +215,8 @@ internal static partial class MacWindow
         if (bar == IntPtr.Zero) bar = CreateLoadingBar(content);
 
         var b = ObjC.SendRect(content, ObjC.Sel("bounds"));
-        ObjC.SendRectArg(bar, ObjC.Sel("setFrame:"), new CGRect { X = 0, Y = b.H - 46, W = b.W, H = 2 }); // 46 = toolbar height
+        var inset = WkBar.Exists ? WkFrame.Inset : 0; // split mode: as wide as the page card under it
+        ObjC.SendRectArg(bar, ObjC.Sel("setFrame:"), new CGRect { X = inset, Y = b.H - 46, W = Math.Max(1, b.W - 2 * inset), H = 2 }); // 46 = toolbar height
         var root = ObjC.Send(bar, ObjC.Sel("layer"));
         var seg = ObjC.ArrayAt(ObjC.Send(root, ObjC.Sel("sublayers")), 0);
         var w = b.W * 0.38;

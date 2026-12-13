@@ -3162,7 +3162,7 @@ public sealed partial class BrowserController : IAsyncDisposable
     }
 
     // Toolbar customization (buttons right of the address bar): hidden built-ins + added shortcuts.
-    private static readonly string[] TbBuiltinIds = ["agbtn", "qcbtn", "pip", "star", "ghb", "rwb", "dlbtn"];
+    private static readonly string[] TbBuiltinIds = ["agp", "agbtn", "usbtn", "qcbtn", "pip", "star", "ghb", "rwb", "dlbtn"];
     private static readonly string[] TbExtraIds = ["history", "pw", "flows", "shot", "devtools", "print"];
     private string[] _tbHide = [];
     private string[] _tbExtra = [];
