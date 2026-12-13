@@ -14,9 +14,10 @@ public sealed record BrowserSource(
     string? Note);  // e.g. "needs Full Disk Access"
 
 public sealed record ImportedBookmark(string Url, string Title);
+/// <summary>SameSite: "Lax" / "Strict" / "None", or null when the source did not say (the engine's default applies).</summary>
 public sealed record ImportedCookie(
     string Name, string Value, string Domain, string Path,
-    double? Expires, bool Secure, bool HttpOnly);
+    double? Expires, bool Secure, bool HttpOnly, string? SameSite = null);
 /// <summary>origin_url + username + decrypted password from a Chromium
 /// Login Data database. Firefox/Safari logins aren't readable without their
 /// own keystores, so only Chromium-family sources produce these.</summary>
@@ -286,7 +287,8 @@ public static partial class BrowserImporter
     {
         if (OperatingSystem.IsLinux()) return LinuxChromiumCookies(src);
         var db = Path.Combine(src.Dir, "Cookies");
-        var rows = SqliteJson(db,
+        var rows = SqliteJsonFallback(db,
+            "select host_key,name,hex(encrypted_value) as ev,expires_utc as t,is_secure,is_httponly,path,samesite from cookies",
             "select host_key,name,hex(encrypted_value) as ev,expires_utc as t,is_secure,is_httponly,path from cookies");
         var list = new List<ImportedCookie>();
         if (rows.ValueKind != JsonValueKind.Array) return list;
@@ -311,16 +313,31 @@ public static partial class BrowserImporter
                     el.TryGetProperty("path", out var p) ? p.GetString() ?? "/" : "/",
                     exp > 0 ? exp / 1_000_000.0 - 11644473600.0 : null, // µs→s, 1601→1970
                     el.TryGetProperty("is_secure", out var s) && s.GetInt32() == 1,
-                    el.TryGetProperty("is_httponly", out var h) && h.GetInt32() == 1));
+                    el.TryGetProperty("is_httponly", out var h) && h.GetInt32() == 1,
+                    ChromiumSameSite(el)));
             }
             catch { }
         }
         return list;
     }
 
+    /// <summary>Chromium's cookies.samesite: -1 unspecified, 0 no restriction (None), 1 Lax, 2 Strict.</summary>
+    private static string? ChromiumSameSite(JsonElement row) =>
+        row.TryGetProperty("samesite", out var v) && v.ValueKind == JsonValueKind.Number
+            ? v.GetInt32() switch { 0 => "None", 1 => "Lax", 2 => "Strict", _ => null }
+            : null;
+
+    /// <summary>The first query, or — when it fails, e.g. on an old database without a newer column — the second.</summary>
+    private static JsonElement SqliteJsonFallback(string dbPath, string sql, string fallbackSql)
+    {
+        var rows = SqliteJson(dbPath, sql);
+        return rows.ValueKind == JsonValueKind.Array ? rows : SqliteJson(dbPath, fallbackSql);
+    }
+
     private static List<ImportedCookie> FirefoxCookies(string dir)
     {
-        var rows = SqliteJson(Path.Combine(dir, "cookies.sqlite"),
+        var rows = SqliteJsonFallback(Path.Combine(dir, "cookies.sqlite"),
+            "select host,name,value,expiry as t,isSecure,path,isHttpOnly,sameSite from moz_cookies",
             "select host,name,value,expiry as t,isSecure,path,isHttpOnly from moz_cookies");
         var list = new List<ImportedCookie>();
         if (rows.ValueKind != JsonValueKind.Array) return list;
@@ -337,7 +354,11 @@ public static partial class BrowserImporter
                 el.TryGetProperty("path", out var p) ? p.GetString() ?? "/" : "/",
                 exp > 0 ? exp : null,
                 el.TryGetProperty("isSecure", out var s) && s.GetInt32() == 1,
-                el.TryGetProperty("isHttpOnly", out var h) && h.GetInt32() == 1));
+                el.TryGetProperty("isHttpOnly", out var h) && h.GetInt32() == 1,
+                // moz_cookies.sameSite: 0 None, 1 Lax, 2 Strict (newer builds: 256 = not set)
+                el.TryGetProperty("sameSite", out var ss) && ss.ValueKind == JsonValueKind.Number
+                    ? ss.GetInt32() switch { 0 => "None", 1 => "Lax", 2 => "Strict", _ => null }
+                    : null));
         }
         return list;
     }

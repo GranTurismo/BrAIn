@@ -100,6 +100,16 @@ internal static unsafe partial class WebKit
     [LibraryImport(LibWk)] internal static partial void webkit_cookie_manager_delete_cookie(IntPtr m, IntPtr cookie, IntPtr cancellable, IntPtr cb, IntPtr data);
     [LibraryImport(LibWk)] internal static partial int webkit_cookie_manager_delete_cookie_finish(IntPtr m, IntPtr res, out IntPtr error);
 
+    // ---- site data (WebKitWebsiteData records, one per registrable domain) ----
+    /// <summary>WEBKIT_WEBSITE_DATA_ALL: every WebKitWebsiteDataTypes bit (caches, storage, IndexedDB, cookies, HSTS, ...).</summary>
+    internal const int WebsiteDataAll = (1 << 14) - 1;
+    [LibraryImport(LibWk)] internal static partial void webkit_website_data_manager_fetch(IntPtr m, int types, IntPtr cancellable, IntPtr cb, IntPtr data);
+    [LibraryImport(LibWk)] internal static partial IntPtr webkit_website_data_manager_fetch_finish(IntPtr m, IntPtr res, out IntPtr error);
+    [LibraryImport(LibWk)] internal static partial void webkit_website_data_manager_remove(IntPtr m, int types, IntPtr websiteData, IntPtr cancellable, IntPtr cb, IntPtr data);
+    [LibraryImport(LibWk)] internal static partial int webkit_website_data_manager_remove_finish(IntPtr m, IntPtr res, out IntPtr error);
+    [LibraryImport(LibWk)] internal static partial IntPtr webkit_website_data_get_name(IntPtr websiteData);
+    [LibraryImport(LibWk)] internal static partial void webkit_website_data_unref(IntPtr websiteData);
+
     // ---- policy / responses / downloads ----
     [LibraryImport(LibWk)] internal static partial void webkit_policy_decision_use(IntPtr d);
     [LibraryImport(LibWk)] internal static partial void webkit_policy_decision_ignore(IntPtr d);
@@ -155,6 +165,10 @@ internal static unsafe partial class WebKit
     [LibraryImport(LibWk)] internal static partial IntPtr webkit_authentication_request_get_realm(IntPtr r);
     [LibraryImport(LibWk)] internal static partial uint webkit_authentication_request_get_port(IntPtr r);
     [LibraryImport(LibWk)] internal static partial int webkit_authentication_request_is_retry(IntPtr r);
+    // WebKitAuthenticationScheme: 1 default, 2 HTTP Basic, 3 HTTP Digest, 4 HTML form, 5 NTLM, 6 Negotiate,
+    // 7 client certificate requested, 8 server trust evaluation requested, 9 client certificate PIN requested, 100 unknown
+    internal const int AuthHttpBasic = 2, AuthHttpDigest = 3, AuthNtlm = 5, AuthNegotiate = 6;
+    [LibraryImport(LibWk)] internal static partial int webkit_authentication_request_get_scheme(IntPtr r);
     [LibraryImport(LibWk, StringMarshalling = StringMarshalling.Utf8)] internal static partial IntPtr webkit_credential_new(string user, string pass, int persistence);
     [LibraryImport(LibWk)] internal static partial void webkit_credential_free(IntPtr c);
     [LibraryImport(LibWk)] internal static partial void webkit_authentication_request_authenticate(IntPtr r, IntPtr credential);
@@ -229,6 +243,8 @@ internal static unsafe partial class Soup
     [LibraryImport(LibSoup)] internal static partial void soup_cookie_set_secure(IntPtr c, int secure);
     [LibraryImport(LibSoup)] internal static partial void soup_cookie_set_http_only(IntPtr c, int httpOnly);
     [LibraryImport(LibSoup)] internal static partial void soup_cookie_set_expires(IntPtr c, IntPtr dateTime);
+    // SoupSameSitePolicy: 0 None, 1 Lax, 2 Strict
+    [LibraryImport(LibSoup)] internal static partial void soup_cookie_set_same_site_policy(IntPtr c, int policy);
     [LibraryImport(LibSoup)] internal static partial IntPtr soup_cookie_copy(IntPtr c);
     [LibraryImport(LibSoup, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial IntPtr soup_message_headers_get_one(IntPtr headers, string name);

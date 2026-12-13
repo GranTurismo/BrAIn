@@ -151,7 +151,14 @@ public sealed partial class BrowserController
     }
 
     public Task<BrowserTab> DuplicateTabAsync(BrowserTab tab, CancellationToken ct = default)
-        => NewTabAsync(tab.LastUrl, ct, tab.IsPrivate && !(tab.InGhost && _ghost), tab.GhostLogins && !_ghost ? true : null);
+        => NewTabLikeAsync(tab, tab.LastUrl, ct);
+
+    /// <summary>A new tab of the same kind as <paramref name="like"/> (normal, private, or a ghost tab with or without the
+    /// user's logins): duplicates, and links/pop-ups a page opens in a new tab. A null opener gives a normal tab.</summary>
+    internal Task<BrowserTab> NewTabLikeAsync(BrowserTab? like, string? url, CancellationToken ct = default)
+        => like is null
+            ? NewTabAsync(url, ct)
+            : NewTabAsync(url, ct, like.IsPrivate && !(like.InGhost && _ghost), like.GhostLogins && !_ghost ? true : null);
 
     /// <summary>Reopens the most recently closed tab; null when there is none.</summary>
     public async Task<BrowserTab?> ReopenClosedTabAsync(CancellationToken ct = default)

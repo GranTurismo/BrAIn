@@ -36,7 +36,7 @@ public sealed class WebKitDriver : DriverBase
     public override bool SupportsRealInput => true;  // genuine, trusted input events (user activation), delivered to the page's view only
     public override bool SupportsConsoleLog => true; // via brain.js console hook
     public override bool SupportsNetworkLog => true; // via PerformanceResourceTiming polling
-    public override bool SupportsCookies => true;    // document.cookie only (no HttpOnly)
+    public override bool SupportsCookies => true;    // the tab's own native cookie store (HttpOnly, domains, paths, expiry)
 
     public override Task InitializeAsync(BrowserController controller, CancellationToken ct)
         => Tab.NativeView != IntPtr.Zero ? InitializePerTab() : InitializeSharedAsync(controller, ct);
@@ -481,6 +481,165 @@ public sealed class WebKitDriver : DriverBase
         var wv = ResolveWebView();
         if (wv == IntPtr.Zero) return Task.FromResult(0);
         return Task.FromResult(Controller.InvokeOnUi(() => NativeShell.SetCookies(wv, cookies)));
+    }
+
+    // ---------------- cookies + site data: the tab's own native store ----------------
+    // WKHTTPCookieStore (macOS) / WebKitCookieManager (Linux) of THIS tab's view — HttpOnly cookies, real domains, paths and expiry,
+    // and a private or Ghost tab works on its own ephemeral store. Every operation is about one site: the cookies the tab's page
+    // (or the url a caller names) would be sent. Values come back as they are — HttpOnly ones too: hiding those from agents and
+    // web pages is the callers' job (browser_cookies, the DevTools pane), and DevTools' edit-and-resend needs them.
+
+    private static readonly TimeSpan CookieTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>The page a cookie operation is about: <paramref name="url"/> when given, else the one the tab shows. http(s) only.</summary>
+    private Uri? CookieScope(string? url)
+    {
+        var s = url is { Length: > 0 } ? url : NativeUrl() ?? Tab.LastUrl;
+        return Uri.TryCreate(s, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps)
+            && u.IdnHost.Length > 0 ? u : null;
+    }
+
+    /// <summary>Runs <paramref name="f"/> on the UI thread; an exception comes back here instead of unwinding through the native
+    /// dispatch (which would end the process).</summary>
+    private T OnUi<T>(Func<T> f)
+    {
+        Exception? err = null;
+        var r = Controller.InvokeOnUi(() =>
+        {
+            try { return f(); }
+            catch (Exception ex) { err = ex; return default!; }
+        });
+        if (err is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(err);
+        return r;
+    }
+
+    /// <summary>Awaits a native call's handle; if we stop waiting first, whatever arrives late is freed with <paramref name="free"/>.</summary>
+    private async Task<IntPtr> NativeResultAsync(Task<IntPtr> t, Action<IntPtr> free, CancellationToken ct)
+    {
+        try { return await t.WaitAsync(CookieTimeout, ct); }
+        catch when (!t.IsCompleted)
+        {
+            _ = t.ContinueWith(x =>
+            {
+                if (!x.IsCompletedSuccessfully || x.Result == IntPtr.Zero) return;
+                try { Controller.InvokeOnUi(() => { try { free(x.Result); } catch { } }); } catch { }
+            }, TaskScheduler.Default);
+            throw;
+        }
+    }
+
+    /// <summary>The tab view's own data store for the length of <paramref name="body"/>.</summary>
+    private async Task<T> WithCookieStoreAsync<T>(Func<IntPtr, Task<T>> body)
+    {
+        var wv = ResolveWebView();
+        if (wv == IntPtr.Zero) throw new InvalidOperationException("this tab has no web view yet");
+        var store = OnUi(() => Alive(wv) ? NativeCookies.Acquire(wv) : IntPtr.Zero);
+        if (store == IntPtr.Zero) throw new InvalidOperationException("this tab's cookie store is not available (tab closed?)");
+        try { return await body(store); }
+        finally { try { OnUi(() => { NativeCookies.Release(store); return 0; }); } catch { } }
+    }
+
+    /// <summary>Reads the store (every cookie with <paramref name="wholeStore"/>, else at least those sent to <paramref name="scope"/>),
+    /// keeps the ones <paramref name="pick"/> wants and, with <paramref name="delete"/>, deletes them. Returns what was picked.</summary>
+    private async Task<List<CookieInfo>> CookiesAsync(IntPtr store, Uri scope, bool wholeStore, Func<CookieInfo, bool> pick,
+        bool delete, CancellationToken ct)
+    {
+        var snap = await NativeResultAsync(OnUi(() => NativeCookies.Snapshot(store, scope.AbsoluteUri, wholeStore)), NativeCookies.Free, ct);
+        try
+        {
+            var (picked, deletes) = OnUi(() =>
+            {
+                var all = NativeCookies.Read(snap);
+                var idx = Enumerable.Range(0, all.Count).Where(i => pick(all[i])).ToList();
+                var tasks = delete ? idx.Select(i => NativeCookies.Delete(store, snap, i)).ToList() : new List<Task>();
+                return (idx.Select(i => all[i]).ToList(), tasks);
+            });
+            if (deletes.Count > 0) await Task.WhenAll(deletes).WaitAsync(CookieTimeout, ct);
+            return picked;
+        }
+        finally { try { OnUi(() => { NativeCookies.Free(snap); return 0; }); } catch { } }
+    }
+
+    public override async Task<IReadOnlyList<CookieInfo>> GetCookiesAsync(CancellationToken ct)
+    {
+        var scope = CookieScope(null);
+        if (scope is null) return Array.Empty<CookieInfo>();
+        return await WithCookieStoreAsync(store => CookiesAsync(store, scope, false, c => CookieSentTo(c, scope), false, ct));
+    }
+
+    /// <summary>A cookie for the tab's page: no domain = host-only, a parent domain = a Domain= cookie, anything else (another
+    /// site) is refused. True once WebKit really holds it — it drops a cookie it does not like without a word, so it is read back.</summary>
+    public override async Task<bool> SetCookieAsync(CookieInfo cookie, CancellationToken ct)
+    {
+        var scope = CookieScope(null);
+        if (scope is null || string.IsNullOrEmpty(cookie.Name)) return false;
+        var domain = CookieDomainFor(cookie.Domain, scope.IdnHost);
+        if (domain is null) return false;
+        var path = cookie.Path is { Length: > 0 } p && p.StartsWith('/') ? p : "/";
+        var c = cookie with { Domain = domain, Path = path };
+        // where this cookie goes: read it back from there (Linux before 2.44 can only list a URL's cookies)
+        var at = new UriBuilder(c.Secure ? Uri.UriSchemeHttps : scope.Scheme, domain.TrimStart('.'), -1, path).Uri;
+        return await WithCookieStoreAsync(async store =>
+        {
+            await OnUi(() => NativeCookies.Add(store, c)).WaitAsync(CookieTimeout, ct);
+            var back = await CookiesAsync(store, at, true,
+                x => x.Name == c.Name && string.Equals(x.Domain, c.Domain, StringComparison.OrdinalIgnoreCase) && x.Path == c.Path, false, ct);
+            return back.Count > 0;
+        });
+    }
+
+    /// <summary><paramref name="name"/>: every cookie of that name the page at <paramref name="url"/> (default: the tab's) is sent —
+    /// false when there is none. No name (clear): every cookie of that site — all paths, Secure or not, the host's own and the ones
+    /// set for a parent domain; nothing of any other site. True only when, read back, none of them is left.</summary>
+    public override async Task<bool> DeleteCookiesAsync(string? name, string? url, CancellationToken ct)
+    {
+        var scope = CookieScope(url);
+        if (scope is null) return false;
+        var host = scope.IdnHost;
+        Func<CookieInfo, bool> pick = name is null
+            ? c => CookieDomainMatches(c.Domain, host)
+            : c => c.Name == name && CookieSentTo(c, scope);
+        return await WithCookieStoreAsync(async store =>
+        {
+            var gone = await CookiesAsync(store, scope, name is null, pick, true, ct);
+            if (gone.Count == 0) return name is null;
+            var left = await CookiesAsync(store, scope, name is null, pick, false, ct);
+            return left.Count == 0;
+        });
+    }
+
+    /// <summary>Wipes everything the tab's store holds for <paramref name="origin"/>'s site — cookies, local/session storage, IndexedDB,
+    /// caches, service workers (BrowserController: a private tab that closes in the shared-view mode). WebKit keeps site data per
+    /// registrable domain, so that is the unit: www.example.com's data is example.com's.</summary>
+    public override async Task ClearSiteDataAsync(string origin, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var u) || u.IdnHost.Length == 0) return;
+        var host = u.IdnHost;
+        await WithCookieStoreAsync(async store =>
+        {
+            var recs = await NativeResultAsync(OnUi(() => NativeCookies.FetchSiteData(store)), NativeCookies.FreeSiteData, ct);
+            return await OnUi(() => NativeCookies.RemoveSiteData(store, recs, host)).WaitAsync(CookieTimeout, ct);
+        });
+    }
+
+    /// <summary>The platform's cookie store calls (main thread): <see cref="WkCookieStore"/> on macOS, <see cref="Linux.LinuxCookies"/> on Linux.</summary>
+    private static class NativeCookies
+    {
+        private static bool OnMac => OperatingSystem.IsMacOS();
+        public static IntPtr Acquire(IntPtr view) => OnMac ? WkCookieStore.AcquireStore(view) : Linux.LinuxCookies.AcquireStore(view);
+        public static void Release(IntPtr store) { if (OnMac) WkCookieStore.ReleaseStore(store); else Linux.LinuxCookies.ReleaseStore(store); }
+        public static Task<IntPtr> Snapshot(IntPtr store, string uri, bool wholeStore) =>
+            OnMac ? WkCookieStore.SnapshotAsync(store) : Linux.LinuxCookies.SnapshotAsync(store, uri, wholeStore);
+        public static List<CookieInfo> Read(IntPtr snap) => OnMac ? WkCookieStore.Read(snap) : Linux.LinuxCookies.Read(snap);
+        public static Task Delete(IntPtr store, IntPtr snap, int i) =>
+            OnMac ? WkCookieStore.DeleteAsync(store, snap, i) : Linux.LinuxCookies.DeleteAsync(store, snap, i);
+        public static void Free(IntPtr snap) { if (OnMac) WkCookieStore.FreeSnapshot(snap); else Linux.LinuxCookies.FreeSnapshot(snap); }
+        public static Task Add(IntPtr store, CookieInfo c) => OnMac ? WkCookieStore.AddAsync(store, c) : Linux.LinuxCookies.AddAsync(store, c);
+        public static Task<IntPtr> FetchSiteData(IntPtr store) =>
+            OnMac ? WkCookieStore.FetchSiteDataAsync(store) : Linux.LinuxCookies.FetchSiteDataAsync(store);
+        public static Task<int> RemoveSiteData(IntPtr store, IntPtr recs, string host) =>
+            OnMac ? WkCookieStore.RemoveSiteDataAsync(store, recs, host) : Linux.LinuxCookies.RemoveSiteDataAsync(store, recs, host);
+        public static void FreeSiteData(IntPtr recs) { if (OnMac) WkCookieStore.FreeSnapshot(recs); else Linux.LinuxCookies.FreeSiteData(recs); }
     }
 
     // ---------------- emulation ----------------

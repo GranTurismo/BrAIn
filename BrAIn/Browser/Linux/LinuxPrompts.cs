@@ -161,11 +161,15 @@ internal static unsafe class LinuxPrompts
 
     // ------------------------------------------------------------------ HTTP authentication
 
+    /// <summary>A server asking for a user name and password (HTTP Basic / Digest / NTLM / Negotiate) gets the dialog below. Anything
+    /// else — a client certificate, a server-trust question — is not a password prompt: FALSE leaves it to WebKit's default handling.</summary>
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
     private static int OnAuthenticate(IntPtr view, IntPtr request, IntPtr data)
     {
         try
         {
+            var scheme = WebKit.webkit_authentication_request_get_scheme(request);
+            if (scheme is not (WebKit.AuthHttpBasic or WebKit.AuthHttpDigest or WebKit.AuthNtlm or WebKit.AuthNegotiate)) return 0;
             var host = GLib.Str(WebKit.webkit_authentication_request_get_host(request)) ?? "this site";
             var realm = GLib.Str(WebKit.webkit_authentication_request_get_realm(request));
             var retry = WebKit.webkit_authentication_request_is_retry(request) != 0;

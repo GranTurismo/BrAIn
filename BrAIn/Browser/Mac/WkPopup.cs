@@ -51,7 +51,7 @@ internal static partial class WkPopup
     private static readonly MediaImp _media = OnMedia;
 
     /// <summary>A plain new-window request wants a tab. Main-thread only.</summary>
-    internal static Action<string>? OnNewTab;
+    internal static Action<IntPtr, string>? OnNewTab; // (opener view, url)
     /// <summary>Quick controls: (opener view, opener URL, popup URL) → true drops the
     /// request because pop-ups are blocked there. Main-thread only.</summary>
     internal static Func<IntPtr, string, string, bool>? Blocks;
@@ -149,7 +149,7 @@ internal static partial class WkPopup
                 return CreatePopupWindow(cfg, feats);
 
             // Everything else becomes a normal browser tab.
-            if (url.Length != 0) OnNewTab?.Invoke(url);
+            if (url.Length != 0) OnNewTab?.Invoke(webView, url);
             return IntPtr.Zero;
         }
         catch (Exception ex) { Log?.Invoke("popup failed: " + ex.Message); return IntPtr.Zero; }

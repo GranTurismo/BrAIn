@@ -622,29 +622,52 @@ public sealed class CdpDriver : DriverBase
     }
 
     // ---------------- cookies ----------------
+    // Every command goes over THIS tab's own session: Network.* acts on the target's browser context, so an InPrivate tab works on
+    // its own cookies and never on the normal profile's (Storage.getCookies / Network.clearBrowserCookies are browser-wide — they read
+    // the default profile and wiped every login in it). Every operation is about one site: the page the tab shows, or the url given.
+    // HttpOnly values come back as they are; hiding them from agents and web pages is the callers' job (browser_cookies, DevTools).
 
-    public override async Task<IReadOnlyList<CookieInfo>> GetCookiesAsync(CancellationToken ct)
+    private async Task<string?> CookieUrlAsync(string? url, CancellationToken ct)
     {
-        // Browser-level Storage domain returns all cookies in the profile.
-        var res = await _cdp.SendAsync("Storage.getCookies", null, null, ct);
+        var s = url is { Length: > 0 } ? url : await GetUrlSafeAsync(ct);
+        return Uri.TryCreate(s, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps)
+            && u.IdnHost.Length > 0 ? u.AbsoluteUri : null;
+    }
+
+    private static List<CookieInfo> ParseCookies(JsonElement res)
+    {
         var list = new List<CookieInfo>();
-        foreach (var c in res.GetProperty("cookies").EnumerateArray())
+        if (res.ValueKind != JsonValueKind.Object || !res.TryGetProperty("cookies", out var arr) || arr.ValueKind != JsonValueKind.Array)
+            return list;
+        foreach (var c in arr.EnumerateArray())
         {
             list.Add(new CookieInfo(
                 c.GetProperty("name").GetString() ?? "",
                 c.GetProperty("value").GetString() ?? "",
                 c.TryGetProperty("domain", out var d) ? d.GetString() : null,
                 c.TryGetProperty("path", out var p) ? p.GetString() : null,
-                c.TryGetProperty("expires", out var e) && e.ValueKind == JsonValueKind.Number ? e.GetDouble() : null,
+                // session cookies report expires -1
+                c.TryGetProperty("expires", out var e) && e.ValueKind == JsonValueKind.Number && e.GetDouble() > 0 ? e.GetDouble() : null,
                 c.TryGetProperty("httpOnly", out var h) && h.GetBoolean(),
                 c.TryGetProperty("secure", out var s) && s.GetBoolean()));
         }
         return list;
     }
 
+    /// <summary>The cookies the tab's page would be sent — from the tab's own browser context.</summary>
+    public override async Task<IReadOnlyList<CookieInfo>> GetCookiesAsync(CancellationToken ct)
+    {
+        var s = _session;
+        var url = s is null ? null : await CookieUrlAsync(null, ct);
+        if (s is null || url is null) return Array.Empty<CookieInfo>();
+        return ParseCookies(await s.SendAsync("Network.getCookies", new { urls = new[] { url } }, ct));
+    }
+
     public override async Task<bool> SetCookieAsync(CookieInfo cookie, CancellationToken ct)
     {
-        var url = await GetUrlSafeAsync(ct);
+        var s = _session;
+        var url = s is null ? null : await CookieUrlAsync(null, ct);
+        if (s is null || url is null) return false;
         // CDP rejects explicit nulls for optional numeric/string params —
         // only include domain/expires when they carry a value.
         var p = new Dictionary<string, object?>
@@ -658,23 +681,34 @@ public sealed class CdpDriver : DriverBase
         };
         if (cookie.Domain is { Length: > 0 }) p["domain"] = cookie.Domain;
         if (cookie.Expires is { } exp) p["expires"] = exp;
-        var res = await _session!.SendAsync("Network.setCookie", p, ct);
-        return res.TryGetProperty("success", out var s) && s.GetBoolean();
+        var res = await s.SendAsync("Network.setCookie", p, ct);
+        return res.TryGetProperty("success", out var ok) && ok.GetBoolean();
     }
 
+    /// <summary><paramref name="name"/>: the cookies of that name the page at <paramref name="url"/> (default: the tab's) is sent —
+    /// host-only and parent-domain ones alike; false when there is none. No name (clear): every cookie of that site — the host's own
+    /// and the ones set for a parent domain, on any path — and nothing of any other site. Never Network.clearBrowserCookies.</summary>
     public override async Task<bool> DeleteCookiesAsync(string? name, string? url, CancellationToken ct)
     {
+        var s = _session;
+        var target = s is null ? null : await CookieUrlAsync(url, ct);
+        if (s is null || target is null) return false;
+        List<CookieInfo> pick;
         if (name is not null)
+            pick = ParseCookies(await s.SendAsync("Network.getCookies", new { urls = new[] { target } }, ct)).Where(c => c.Name == name).ToList();
+        else
         {
-            await _session!.SendAsync("Network.deleteCookies", new
-            {
-                name,
-                url = url ?? await GetUrlSafeAsync(ct),
-            }, ct);
-            return true;
+            var host = new Uri(target).IdnHost;
+            List<CookieInfo> all;
+            try { all = ParseCookies(await s.SendAsync("Network.getAllCookies", null, ct)); } // this target's context, every path
+            catch { all = ParseCookies(await s.SendAsync("Network.getCookies", new { urls = new[] { target } }, ct)); }
+            pick = all.Where(c => CookieDomainMatches(c.Domain, host)).ToList();
         }
-        await _session!.SendAsync("Network.clearBrowserCookies", null, ct);
-        return true;
+        // {name, url} would only match a cookie whose domain IS the url's host (Chromium compares domains exactly), so a Domain=
+        // cookie (".example.com") would survive: each cookie is deleted by its exact name + domain + path instead.
+        foreach (var c in pick)
+            await s.SendAsync("Network.deleteCookies", new { name = c.Name, domain = c.Domain ?? new Uri(target).IdnHost, path = c.Path ?? "/" }, ct);
+        return name is null || pick.Count > 0;
     }
 
     /// <summary>Closing a private tab wipes that origin's cookies, storage and

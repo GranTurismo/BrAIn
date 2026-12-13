@@ -212,7 +212,7 @@ public sealed partial class BrowserController
         if (string.IsNullOrEmpty(url)) return;
         tab.LastBlockedPopup = null;
         tab.PopupsBlocked = 0;
-        await NewTabAsync(url, default);
+        await NewTabLikeAsync(tab, url); // a private tab's pop-up opens private
     }
 
     /// <summary>The engine asks for a new window (window.open, target=_blank, sized popup).

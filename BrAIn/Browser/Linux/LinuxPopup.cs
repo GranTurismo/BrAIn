@@ -34,7 +34,7 @@ internal static unsafe partial class LinuxPopup
         return list;
     }
     /// <summary>A plain new-window request wants a tab. Main-thread only.</summary>
-    internal static Action<string>? OnNewTab;
+    internal static Action<IntPtr, string>? OnNewTab; // (opener view, url)
     /// <summary>Quick controls: (opener view, opener URL, popup URL) → true drops the request because
     /// pop-ups are blocked there. Main-thread only.</summary>
     internal static Func<IntPtr, string, string, bool>? Blocks;
@@ -72,13 +72,13 @@ internal static unsafe partial class LinuxPopup
             if (type != WebKit.NavOther)
             {
                 // a link or a form with a target: it is a tab, there is no script waiting for the window
-                OnNewTab?.Invoke(url);
+                OnNewTab?.Invoke(view, url);
                 return IntPtr.Zero;
             }
 
             // window.open(): hand out a related view and decide once its window features are known.
             var related = WebKit.webkit_web_view_new_with_related_view(view);
-            if (related == IntPtr.Zero) { OnNewTab?.Invoke(url); return IntPtr.Zero; }
+            if (related == IntPtr.Zero) { OnNewTab?.Invoke(view, url); return IntPtr.Zero; }
             GLib.g_object_ref_sink(related);
             var token = GLib.Stash(new Pending { Opener = view, Url = url });
             GLib.Connect(related, "ready-to-show", (delegate* unmanaged[Cdecl]<IntPtr, IntPtr, void>)&OnReadyToShow, token);
@@ -114,7 +114,7 @@ internal static unsafe partial class LinuxPopup
                 var url = GLib.Str(WebKit.webkit_web_view_get_uri(popup)) ?? p?.Url ?? "";
                 WebKit.webkit_web_view_stop_loading(popup);
                 GLib.g_object_unref(popup);
-                if (url.Length > 0) OnNewTab?.Invoke(url);
+                if (url.Length > 0) OnNewTab?.Invoke(p?.Opener ?? IntPtr.Zero, url);
                 return;
             }
             ShowWindow(popup, Math.Max(200, rect[2] > 0 ? rect[2] : 760), Math.Max(120, rect[3] > 0 ? rect[3] : 560), p?.Opener ?? IntPtr.Zero);

@@ -257,7 +257,9 @@ internal static class NativeShell
 
     // ------------------------------------------------------------------ pop-ups
 
-    internal static Action<string>? PopupOnNewTab
+    /// <summary>A link or window.open wants a new tab: (the opener's view, url). The view lets the host open it as the same
+    /// kind of tab as its opener (a private tab's links stay private).</summary>
+    internal static Action<IntPtr, string>? PopupOnNewTab
     {
         set { if (OnMac) Mac.WkPopup.OnNewTab = value; else Linux.LinuxPopup.OnNewTab = value; }
     }

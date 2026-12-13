@@ -127,6 +127,37 @@ class MCP:
             self.p.kill()
 
 
+_PWMENU = "(function(){var h=document.getElementById('__brain-chrome-host');var d=h&&h.shadowRoot&&h.shadowRoot.getElementById('pwfill');" \
+          "if(!d||d.style.display==='none')return null;return [].slice.call(d.querySelectorAll('.mi[data-i]'))})()"
+
+
+def pw_suggestions(c, secs=5.0):
+    """User names BrAIn's login menu offers on the current page (a form with #u and #p) once the user-name field gets focus,
+    joined with ','. Agents may not read about:passwords, so the vault is checked from a web page like this."""
+    c.js("document.getElementById('p').focus(); document.getElementById('u').focus(); 1")
+    rows = ''
+    end = time.time() + secs
+    while time.time() < end and not rows:
+        time.sleep(0.3)
+        rows = c.js(f"(function(){{var r={_PWMENU};return r?r.map(function(e){{return e.querySelector('.u').textContent}}).join(','):''}})()")
+    return rows
+
+
+def pw_pick(c, user):
+    """Clicks `user` in the login menu (open it with pw_suggestions first). BrAIn then asks for the account password, or
+    Allow / Cancel, before it fills anything."""
+    r = json.loads(c.js(f"JSON.stringify((function(){{var r={_PWMENU}||[];var e=r.filter(function(x){{return x.querySelector('.u').textContent==={json.dumps(user)}}})[0];"
+                        "if(!e)return null;var b=e.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2}})())"))
+    if r:
+        c.call('click_at', x=r['x'], y=r['y'])
+    return r is not None
+
+
+def pw_field_is(c, value):
+    """True when the page's password field holds exactly `value` (compared in the page: the value itself is never returned)."""
+    return c.js(f"String(document.getElementById('p').value==={json.dumps(value)})") == 'true'
+
+
 def belt_strict():
     """Switches ON the extra agent questions (uploads, clipboard, cookies, file: addresses, every acting script) for this run: the app
     reads belt.json at start. Off by default, so every other test also checks that ordinary agent work is never interrupted."""

@@ -304,20 +304,44 @@ internal static class Win32
         public IntPtr hbmBanner;
     }
 
+    /// <summary>Shows the dialog and hands back what was typed, packed, in a buffer it allocates (CoTaskMem) — it
+    /// verifies NOTHING itself.</summary>
     [DllImport("credui.dll", CharSet = CharSet.Unicode)]
     private static extern uint CredUIPromptForWindowsCredentialsW(
         ref CredUiInfo pUiInfo, uint dwAuthError, ref uint pulAuthPackage,
         IntPtr pvInAuthBuffer, uint ulInAuthBufferSize,
-        IntPtr ppvOutAuthBuffer, ref uint pulOutAuthBufferSize,
+        out IntPtr ppvOutAuthBuffer, out uint pulOutAuthBufferSize,
         [MarshalAs(UnmanagedType.Bool)] ref bool pfSave, uint dwFlags);
 
-    /// <summary>Windows Security credential dialog pinned to the current user —
-    /// PIN, fingerprint and face tiles are verified by the Hello credential
-    /// providers before the call returns. We discard the packed credential
-    /// buffer; only the verified/not-verified outcome matters.</summary>
+    [DllImport("credui.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CredUnPackAuthenticationBufferW(uint dwFlags, IntPtr pAuthBuffer, uint cbAuthBuffer,
+        IntPtr pszUserName, ref uint pcchMaxUserName, IntPtr pszDomainName, ref uint pcchMaxDomainName,
+        IntPtr pszPassword, ref uint pcchMaxPassword);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CredIsMarshaledCredentialW(string marshaledCredential);
+
+    /// <summary>The password stays in unmanaged memory (an IntPtr), never in a managed string.</summary>
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LogonUserW(string lpszUsername, string? lpszDomain, IntPtr lpszPassword,
+        uint dwLogonType, uint dwLogonProvider, out IntPtr phToken);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    private enum Verdict { Verified, WrongSecret, Failed }
+
+    /// <summary>Windows Security credential dialog pinned to the current user. What is typed (password, or the PIN of a
+    /// PIN / smart-card tile) is checked with LogonUser, and the account it logs on must be the one running BrAIn.
+    /// A wrong password or PIN asks again (up to three times, with Windows' own "incorrect" message). Cancel or any
+    /// failure: false. Every buffer that held the secret is zeroed before it is freed.</summary>
     internal static bool ConsentPrompt(IntPtr hwndParent, string reason)
     {
-        const uint Generic = 0x1, EnumerateCurrentUser = 0x200;
+        const uint Generic = 0x1, EnumerateCurrentUser = 0x200, LogonFailure = 1326;
         var info = new CredUiInfo
         {
             cbSize = (uint)Marshal.SizeOf<CredUiInfo>(),
@@ -326,19 +350,133 @@ internal static class Win32
             pszCaptionText = "BrAIn Passwords",
             hbmBanner = IntPtr.Zero,
         };
-        uint authPackage = 0;
-        bool save = false;
-        var buf = Marshal.AllocHGlobal(64 * 1024);
-        uint bufSize = 64 * 1024;
+        uint authError = 0;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            uint authPackage = 0;
+            var save = false;
+            var outBuf = IntPtr.Zero;
+            uint outSize = 0;
+            try
+            {
+                var rc = CredUIPromptForWindowsCredentialsW(ref info, authError, ref authPackage,
+                    IntPtr.Zero, 0, out outBuf, out outSize, ref save,
+                    Generic | EnumerateCurrentUser);
+                if (rc != 0) return false; // 1223 = cancelled; anything else = the dialog failed
+                switch (VerifyPackedCredential(outBuf, outSize))
+                {
+                    case Verdict.Verified: return true;
+                    case Verdict.WrongSecret: authError = LogonFailure; break; // ask again: "the user name or password is incorrect"
+                    default: return false;
+                }
+            }
+            catch { return false; }
+            finally
+            {
+                if (outBuf != IntPtr.Zero)
+                {
+                    Zero(outBuf, outSize);
+                    Marshal.FreeCoTaskMem(outBuf);
+                }
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Unpacks what the dialog returned and logs it on. Interactive first; a network logon only when the
+    /// interactive one is refused for a reason other than a wrong password/PIN (e.g. a remote-desktop-only account),
+    /// so a wrong secret counts once against the account's lockout policy.</summary>
+    private static Verdict VerifyPackedCredential(IntPtr buf, uint size)
+    {
+        const uint ProtectedCredentials = 0x1, LogonInteractive = 2, LogonNetwork = 3, ProviderDefault = 0;
+        const int LogonFailure = 1326;
+        if (buf == IntPtr.Zero || size == 0) return Verdict.Failed;
+        // CRED_PACK_PROTECTED_CREDENTIALS decrypts a protected password; a plain-text buffer may need the flag off
+        foreach (var flags in new[] { ProtectedCredentials, 0u })
+        {
+            if (!Unpack(flags, buf, size, out var user, out var domain, out var pw, out var pwBytes)) continue;
+            try
+            {
+                if (!LogonUserW(user, domain, pw, LogonInteractive, ProviderDefault, out var token))
+                {
+                    if (Marshal.GetLastWin32Error() == LogonFailure) return Verdict.WrongSecret;
+                    if (!LogonUserW(user, domain, pw, LogonNetwork, ProviderDefault, out token))
+                        return Marshal.GetLastWin32Error() == LogonFailure ? Verdict.WrongSecret : Verdict.Failed;
+                }
+                try { return TokenIsCurrentUser(token) ? Verdict.Verified : Verdict.Failed; }
+                finally { CloseHandle(token); }
+            }
+            finally
+            {
+                Zero(pw, pwBytes);
+                Marshal.FreeHGlobal(pw);
+            }
+        }
+        return Verdict.Failed;
+    }
+
+    /// <summary>CredUnPackAuthenticationBufferW into fresh buffers. The password is left in unmanaged memory
+    /// (<paramref name="pw"/>, <paramref name="pwBytes"/> long) for the caller to zero and free; user and domain are
+    /// split the way LogonUser wants them ("DOMAIN\user" → domain + user; a UPN or a marshaled credential stays whole).</summary>
+    private static bool Unpack(uint flags, IntPtr buf, uint size, out string user, out string? domain, out IntPtr pw, out int pwBytes)
+    {
+        const int InsufficientBuffer = 122;
+        user = ""; domain = null; pw = IntPtr.Zero; pwBytes = 0;
+        uint u = 1024, d = 1024, p = 1024; // characters; longer than CredUI's limits (513 / 337 / 256)
+        for (var round = 0; round < 2; round++)
+        {
+            if (u > 65536 || d > 65536 || p > 65536) return false;
+            int ub = (int)Math.Max(u, 1) * 2, db = (int)Math.Max(d, 1) * 2, pb = (int)Math.Max(p, 1) * 2;
+            IntPtr ubuf = Marshal.AllocHGlobal(ub), dbuf = Marshal.AllocHGlobal(db), pbuf = Marshal.AllocHGlobal(pb);
+            Zero(ubuf, ub); Zero(dbuf, db); Zero(pbuf, pb);
+            var keepPw = false;
+            try
+            {
+                if (CredUnPackAuthenticationBufferW(flags, buf, size, ubuf, ref u, dbuf, ref d, pbuf, ref p))
+                {
+                    user = Marshal.PtrToStringUni(ubuf) ?? "";
+                    var dom = Marshal.PtrToStringUni(dbuf) ?? "";
+                    if (dom.Length == 0 && user.IndexOf('\\') is var i and > 0 && !CredIsMarshaledCredentialW(user))
+                    {
+                        dom = user[..i];
+                        user = user[(i + 1)..];
+                    }
+                    domain = dom.Length > 0 ? dom : null;
+                    if (user.Length == 0) return false;
+                    pw = pbuf; pwBytes = pb; keepPw = true;
+                    return true;
+                }
+                if (Marshal.GetLastWin32Error() != InsufficientBuffer) return false;
+                // u / d / p now hold the sizes it needs: once more with those
+            }
+            finally
+            {
+                Zero(ubuf, ub); Marshal.FreeHGlobal(ubuf);
+                Zero(dbuf, db); Marshal.FreeHGlobal(dbuf);
+                if (!keepPw) { Zero(pbuf, pb); Marshal.FreeHGlobal(pbuf); }
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Whether a LogonUser token belongs to the account running this process (same user SID).</summary>
+    private static bool TokenIsCurrentUser(IntPtr token)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
         try
         {
-            var rc = CredUIPromptForWindowsCredentialsW(ref info, 0, ref authPackage,
-                IntPtr.Zero, 0, buf, ref bufSize, ref save,
-                Generic | EnumerateCurrentUser);
-            return rc == 0; // 0 = verified; 1223 (cancelled) or error → denied
+            using var who = new System.Security.Principal.WindowsIdentity(token);
+            using var me = System.Security.Principal.WindowsIdentity.GetCurrent();
+            return who.User is { } a && me.User is { } b && a.Equals(b);
         }
         catch { return false; }
-        finally { Marshal.FreeHGlobal(buf); }
+    }
+
+    /// <summary>Zeroes unmanaged memory in a way the JIT can't drop as a dead store.</summary>
+    private static unsafe void Zero(IntPtr p, long bytes)
+    {
+        if (p == IntPtr.Zero || bytes <= 0) return;
+        System.Security.Cryptography.CryptographicOperations.ZeroMemory(new Span<byte>((void*)p, checked((int)bytes)));
     }
 
     // ---------------- DPAPI (password-vault key protection) ----------------

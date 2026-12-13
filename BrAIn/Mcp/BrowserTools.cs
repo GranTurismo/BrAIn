@@ -672,15 +672,21 @@ public sealed class BrowserTools(BrowserController browser)
         }
     }
 
-    [McpServerTool(Name = "browser_cookies"), Description("List, set or delete cookies.")]
+    [McpServerTool(Name = "browser_cookies"), Description("The current site's cookies, from the tab's own cookie store (a private tab has its own). " +
+        "list: the cookies the tab's page is sent (name, value, domain, path, expiry, flags; HttpOnly values are never shown). " +
+        "set: a cookie for the tab's site. delete: every cookie of that name the page (or url) is sent; 'delete failed' when there is none. " +
+        "clear: every cookie of that site (all paths), nothing of other sites.")]
     public async Task<string> Cookies(
         [Description("list | set | delete | clear")] string action = "list",
         [Description("Cookie name (set/delete)")] string? name = null,
         [Description("Cookie value (set)")] string? value = null,
-        [Description("Domain (set)")] string? domain = null,
+        [Description("Domain (set): empty = only the page's own host; a parent domain (example.com) = also its subdomains")] string? domain = null,
         [Description("Path (set, default /)")] string? path = null,
-        [Description("URL scope for delete")] string? url = null,
+        [Description("Page URL whose site delete/clear act on (default: the tab's page)")] string? url = null,
         [Description("Tab id/prefix")] string? tab = null,
+        [Description("Expiry (set): Unix time in seconds, or 'session' for a cookie that ends with the browser session. Default: one year from now")] string? expires = null,
+        [Description("Secure flag (set): sent over https only")] bool secure = false,
+        [Description("HttpOnly flag (set): hidden from page scripts")] bool httpOnly = false,
         CancellationToken ct = default)
     {
         var t = ResolveTab(tab);
@@ -694,12 +700,20 @@ public sealed class BrowserTools(BrowserController browser)
                 var cookies = (await driver.GetCookiesAsync(ct)).Where(c => BrowserController.CookieBelongsTo(c.Domain, host)).ToList();
                 if (cookies.Count == 0) return "(no cookies)";
                 return string.Join('\n', cookies.Select(c =>
-                    $"{c.Name}={(c.HttpOnly ? "[HttpOnly: hidden]" : c.Value[..Math.Min(c.Value.Length, 40)])} dom={c.Domain ?? "-"} path={c.Path ?? "-"}{(c.HttpOnly ? " httpOnly" : "")}{(c.Secure ? " secure" : "")}"));
+                    $"{c.Name}={(c.HttpOnly ? "[HttpOnly: hidden]" : c.Value[..Math.Min(c.Value.Length, 40)])} dom={c.Domain ?? "-"} path={c.Path ?? "-"}" +
+                    $" expires={(c.Expires is { } ex ? DateTimeOffset.FromUnixTimeSeconds((long)Math.Clamp(ex, 0, 253402300799)).UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss") + "Z" : "session")}" +
+                    $"{(c.HttpOnly ? " httpOnly" : "")}{(c.Secure ? " secure" : "")}"));
             case "set":
                 if (name is null || value is null) return "set requires name and value";
-                var ok = await driver.SetCookieAsync(new CookieInfo(name, value, domain, path, null, false, false), ct);
+                double? exp = expires is null ? DateTimeOffset.UtcNow.AddYears(1).ToUnixTimeSeconds()
+                    : expires.Equals("session", StringComparison.OrdinalIgnoreCase) ? null
+                    : double.TryParse(expires, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ev) ? ev
+                    : -1;
+                if (exp < 0) return "expires must be Unix seconds or 'session'";
+                var ok = await driver.SetCookieAsync(new CookieInfo(name, value, domain, path, exp, httpOnly, secure), ct);
                 return ok ? $"cookie {name} set" : $"failed to set cookie {name}";
             case "delete":
+                if (string.IsNullOrEmpty(name)) return "delete requires name (clear removes all of the site's cookies)";
                 return await driver.DeleteCookiesAsync(name, url, ct) ? "deleted" : "delete failed";
             case "clear":
                 return await driver.DeleteCookiesAsync(null, url, ct) ? "cleared" : "clear failed";

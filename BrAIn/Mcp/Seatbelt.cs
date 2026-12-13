@@ -121,7 +121,7 @@ public sealed class Seatbelt
 
     private void Save()
     {
-        try { File.WriteAllText(_file, JsonSerializer.Serialize(new { mode = _mode, strict = _strict, uploads = _uploads, uploadFolder = _uploadFolder })); } catch { }
+        try { BrAIn.Browser.BrowserController.WriteFileAtomic(_file, JsonSerializer.Serialize(new { mode = _mode, strict = _strict, uploads = _uploads, uploadFolder = _uploadFolder })); } catch { }
     }
 
     /// <summary>Where agents may upload files from: "" = not decided (the next upload asks), "anywhere", or "folder".</summary>
@@ -327,6 +327,7 @@ public sealed class Seatbelt
     /// <summary>Shows the question and waits for the user's click (or the timeout).</summary>
     private async Task<string> WaitAsync(Pending p, CancellationToken ct)
     {
+        if (_closed) return "deny";
         lock (_lock) _pending.Add(p);
         Changed?.Invoke();
         try
@@ -425,6 +426,16 @@ public sealed class Seatbelt
 
     /// <summary>While a question is open, other actions wait their turn instead of racing it.</summary>
     public const string BusyText = "WAIT: BrAIn is asking the user to approve another action. Do not retry yet; wait for the user's answer.";
+
+    private volatile bool _closed;
+
+    /// <summary>The MCP client went away or the app is stopping: every open question is declined, and any asked from now on
+    /// is declined at once (nobody would read the answer, and a waiting card kept the process alive).</summary>
+    public void Close()
+    {
+        _closed = true;
+        DenyAll();
+    }
 
     /// <summary>Declines every open question at once (the user cancelled the agent).</summary>
     public void DenyAll()

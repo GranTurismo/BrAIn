@@ -79,12 +79,15 @@ application-menu entry with icons. No .NET is needed (the program is self-contai
 `./BrAIn` from the unpacked folder without installing anything. `uninstall.sh` (installed next to the program)
 removes it again; your profile in `~/.local/share/BrAIn` stays unless you add `--purge`.
 
-Point your MCP client at the program (use the absolute path; the client needs to be started in your desktop
-session, because BrAIn is a window):
+Point your MCP client at `brain mcp` (use the absolute path; the client needs to be started in your desktop
+session, because BrAIn is a window). It attaches to the BrAIn window you already have open, or opens one:
 
 ```json
-{ "mcpServers": { "brain": { "command": "/home/you/.local/bin/brain" } } }
+{ "mcpServers": { "brain": { "command": "/home/you/.local/bin/brain", "args": ["mcp"] } } }
 ```
+
+(Pointing the client at the program itself also works, but then it starts a second BrAIn on the same profile while
+your own window is open: the two share cookies and saved passwords, but each keeps its own tabs.)
 
 On a machine with no display (a server, a container, an SSH login) BrAIn starts on an invisible screen of its own:
 install `xvfb` as well, then use it through [the `brain` command](#the-brain-command--brain-in-a-terminal-and-on-servers)
@@ -357,9 +360,11 @@ Notes on the design:
 - **`[STAThread]` matters** — `Main` must be a synchronous STA entry point;
   WebView2 environment creation fails with `RPC_E_CHANGED_MODE` on an MTA
   thread, and `[STAThread]` on `async Main` is silently ignored.
-- **User-data folders are per-process** (`%LOCALAPPDATA%\BrAIn\profile-<pid>`)
-  because WebView2 environments sharing a folder share a browser process,
-  which would break the per-instance debug port.
+- **One saved WebView2 profile** (`%LOCALAPPDATA%\BrAIn\webview-data`), claimed
+  by the first BrAIn with a lock file, so sign-ins survive restarts, updates and
+  crashes. WebView2 environments sharing a folder share a browser process (which
+  would break the per-instance debug port), so a second BrAIn running at the
+  same time gets a temporary per-process profile (`profile-<pid>`) instead.
 
 ## Rewind — time travel for pages
 

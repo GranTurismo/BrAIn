@@ -56,10 +56,13 @@ internal sealed class WinTabs
 
     public int Port { get; private set; }
     public bool SharedEnvironment { get; private set; }
+    /// <summary>False when this WebView2 Runtime can't make InPrivate views (they need runtime 101 or newer): private
+    /// tabs are refused then, since a regular view would put their data into the user's normal profile.</summary>
+    public bool PrivateSupported { get; private set; } = true;
 
     public Action<Guid, string>? OnMessage;
     public Action<Guid, bool>? OnAudible;
-    public Action<string>? OnNewTab;
+    public Action<Guid, string>? OnNewTab; // (opener tab, url)
     /// <summary>Quick controls: (tab id, opener URL, popup URL) → true drops the new-window request (pop-ups blocked there).</summary>
     public Func<Guid, string, string, bool>? BlockPopup;
     /// <summary>A page entered or left its own fullscreen (a video player's button). UI thread.</summary>
@@ -123,6 +126,33 @@ internal sealed class WinTabs
             Port = fallback.Port;
             SharedEnvironment = false;
         }
+        PrivateSupported = ProbePrivate();
+    }
+
+    /// <summary>Whether the runtime offers InPrivate controller options (ICoreWebView2Environment10). When the probe itself
+    /// can't run, true: <see cref="BuildViewAsync"/> still refuses to build a private tab without them.</summary>
+    private bool ProbePrivate()
+    {
+        bool? ok = null;
+        try
+        {
+            _ui(() =>
+            {
+                try
+                {
+                    var o = _env!.CreateCoreWebView2ControllerOptions();
+                    o.IsInPrivateModeEnabled = true;
+                    ok = true;
+                }
+                catch (Exception ex)
+                {
+                    ok = false;
+                    Log?.Invoke("this WebView2 Runtime has no InPrivate views; private tabs are off: " + ex.Message);
+                }
+            });
+        }
+        catch { /* UI thread gone: leave it to BuildViewAsync */ }
+        return ok ?? true;
     }
 
     private Task<CoreWebView2Environment> CreateEnvAsync(EnvConfig c) =>
@@ -259,9 +289,11 @@ internal sealed class WinTabs
             }
             catch (Exception ex)
             {
-                // Old runtime: a normal view; the controller still wipes the site data when the tab closes.
-                Log?.Invoke("InPrivate view unavailable, using a regular view: " + ex.Message);
-                controller = await Run(() => env.CreateCoreWebView2ControllerAsync(_hwnd()), _ui).WaitAsync(TimeSpan.FromSeconds(20));
+                // No InPrivate view (a runtime older than 101, or it failed to build). A regular view instead would put
+                // this tab's cookies, logins and storage into the user's normal profile, shared with every normal tab, and
+                // nothing wipes them when it closes (nor could wipe only this tab's share): the private tab is not opened.
+                Log?.Invoke("InPrivate view unavailable, the private tab is not opened: " + ex.Message);
+                throw new NotSupportedException("A private tab could not be opened: this WebView2 Runtime has no InPrivate views.", ex);
             }
         }
         else
@@ -331,7 +363,7 @@ internal sealed class WinTabs
             if (!uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
                 !uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return;
             e.Handled = true;
-            OnNewTab?.Invoke(uri);
+            OnNewTab?.Invoke(v.TabId, uri);
         };
         core.IsDocumentPlayingAudioChanged += (_, _) =>
         {

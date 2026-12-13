@@ -457,8 +457,11 @@
             target.dispatchEvent(new Event('change', { bubbles: true }));
             got = readValue(target);
         }
-        var out = { ok: true, ref: assignRef(target), set: sameText(got, want), value: got.slice(0, 120) };
-        if (!out.set) out.warning = 'the field does not show the text (it shows "' + got.slice(0, 60) + '"); the page may be rejecting scripted input';
+        // A password / one-time-code field never echoes its value back: the answer goes to the agent and into the activity log.
+        var hide = sensitiveEl(target);
+        var out = { ok: true, ref: assignRef(target), set: sameText(got, want), value: hide ? '(hidden: sensitive field)' : got.slice(0, 120) };
+        if (!out.set) out.warning = hide ? 'the field does not show the text; the page may be rejecting scripted input'
+            : 'the field does not show the text (it shows "' + got.slice(0, 60) + '"); the page may be rejecting scripted input';
         return out;
     }
 
@@ -759,18 +762,44 @@
             });
     }
 
-    function setCookie(name, value, path, domain) {
+    // The fallback when the host cannot reach the engine's cookie store: only cookies page scripts can see (never HttpOnly).
+    function cookieVisible(name) {
+        return getCookies().some(function (c) { return c.name === name; });
+    }
+
+    function setCookie(name, value, path, domain, expires, secure) {
         var c = encodeURIComponent(name) + '=' + encodeURIComponent(value) +
             '; path=' + (path || '/');
         if (domain) c += '; domain=' + domain;
+        if (typeof expires === 'number') c += '; expires=' + new Date(expires * 1000).toUTCString();
+        if (secure) c += '; secure';
         document.cookie = c;
-        return document.cookie.indexOf(encodeURIComponent(name) + '=') >= 0;
+        return cookieVisible(name);
     }
 
-    function deleteCookie(name) {
-        if (!name) return false;
-        document.cookie = encodeURIComponent(name) + '=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
-        return true;
+    // name: one cookie, or every visible one when empty. A cookie only goes away when the expiring write names its exact path
+    // and domain, which page scripts cannot read — so expire every path from here up to / and every parent domain. True only
+    // when none of them is visible any more.
+    function deleteCookie(name, path) {
+        var names = name ? [name] : getCookies().map(function (c) { return c.name; });
+        if (name && !cookieVisible(name)) return false;
+        var paths = ['/'], acc = '';
+        String(path || location.pathname || '/').split('/').forEach(function (seg) {
+            if (!seg) return;
+            acc += '/' + seg;
+            paths.push(acc, acc + '/');
+        });
+        var doms = [''], parts = location.hostname.split('.');
+        for (var i = 0; i < parts.length - 1; i++) doms.push('; domain=' + parts.slice(i).join('.'));
+        var sec = location.protocol === 'https:' ? '; secure' : '';
+        names.forEach(function (n) {
+            paths.forEach(function (p) {
+                doms.forEach(function (d) {
+                    document.cookie = encodeURIComponent(n) + '=; path=' + p + d + sec + '; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+                });
+            });
+        });
+        return names.every(function (n) { return !cookieVisible(n); });
     }
 
     // ---------------- wait primitives (polled by host) ----------------

@@ -20,10 +20,13 @@ internal static partial class WkKeychain
 
     [LibraryImport(LibSec)] private static partial int SecItemCopyMatching(IntPtr query, out IntPtr result);
     [LibraryImport(LibSec)] private static partial int SecItemAdd(IntPtr attributes, IntPtr result);
-    [LibraryImport(LibSec)] private static partial int SecItemUpdate(IntPtr query, IntPtr attributesToUpdate);
     [LibraryImport(LibCf)] private static partial void CFRelease(IntPtr obj);
 
-    private const int ErrSecSuccess = 0, ErrSecDuplicateItem = -25299;
+    private const int ErrSecSuccess = 0, ErrSecDuplicateItem = -25299, ErrSecItemNotFound = -25300;
+
+    /// <summary>Found = the key was read; NotFound = the Keychain answered and has no such item (the key is gone, or was
+    /// never made); Unavailable = an item may exist but could not be read (locked keychain, access refused, any other error).</summary>
+    internal enum ReadStatus { Found, NotFound, Unavailable }
     private const string Service = "BrAIn Passwords";
     private const string Account = "store-key";
 
@@ -78,14 +81,10 @@ internal static partial class WkKeychain
         return d;
     }
 
-    private static IntPtr BaseQuery() => Dict(
-        K("kSecClass"), K("kSecClassGenericPassword"),
-        K("kSecAttrService"), ObjC.NsString(Service),
-        K("kSecAttrAccount"), ObjC.NsString(Account));
-
-    /// <summary>The stored key bytes, or null when absent/unreadable.</summary>
-    public static byte[]? Read()
+    /// <summary>The stored key bytes, or null when absent/unreadable (<paramref name="status"/> says which).</summary>
+    public static byte[]? Read(out ReadStatus status)
     {
+        status = ReadStatus.Unavailable;
         try
         {
             var q = Dict(
@@ -94,8 +93,9 @@ internal static partial class WkKeychain
                 K("kSecAttrAccount"), ObjC.NsString(Account),
                 K("kSecReturnData"), TrueNum(),
                 K("kSecMatchLimit"), K("kSecMatchLimitOne"));
-            if (SecItemCopyMatching(q, out var res) != ErrSecSuccess || res == IntPtr.Zero)
-                return null;
+            var rc = SecItemCopyMatching(q, out var res);
+            if (rc == ErrSecItemNotFound) { status = ReadStatus.NotFound; return null; }
+            if (rc != ErrSecSuccess || res == IntPtr.Zero) return null;
             try
             {
                 var len = (int)ObjC.SendNInt(res, ObjC.Sel("length"));
@@ -103,6 +103,7 @@ internal static partial class WkKeychain
                 if (p == IntPtr.Zero || len <= 0) return null;
                 var buf = new byte[len];
                 Marshal.Copy(p, buf, 0, len);
+                status = ReadStatus.Found;
                 return buf;
             }
             finally { CFRelease(res); }
@@ -110,8 +111,10 @@ internal static partial class WkKeychain
         catch { return null; }
     }
 
-    /// <summary>Stores (or updates) the key item. False when Keychain refused
-    /// — caller then falls back to the file key.</summary>
+    /// <summary>Creates the key item. Never replaces an existing one: the item is shared by every BrAIn store on this Mac
+    /// account, and an item this process could not read (locked, access refused, a new code signature) still holds the key
+    /// of a vault somewhere — overwriting it made that vault undecryptable for good. False = not stored; the caller then
+    /// falls back to the file key.</summary>
     public static bool Write(byte[] key)
     {
         try
@@ -123,8 +126,7 @@ internal static partial class WkKeychain
                 K("kSecAttrAccount"), ObjC.NsString(Account),
                 K("kSecValueData"), data);
             var rc = SecItemAdd(add, IntPtr.Zero);
-            if (rc == ErrSecDuplicateItem)
-                rc = SecItemUpdate(BaseQuery(), Dict(K("kSecValueData"), data));
+            if (rc == ErrSecDuplicateItem) Console.Error.WriteLine("[passwords] a Keychain key already exists but could not be read; it is left as it is");
             return rc == ErrSecSuccess;
         }
         catch { return false; }

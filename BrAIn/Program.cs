@@ -160,7 +160,17 @@ public static class Program
         var clientPipe = StdinIsClientPipe();
         var useStdio = !daemon && (OperatingSystem.IsWindows() || clientPipe);
         var mcp = builder.Services.AddMcpServer();
-        if (useStdio) mcp.WithStdioServerTransport();
+        // stdin wrapped so the moment the client goes away (EOF) is known: the SDK waits for running calls before the session
+        // ends, so an approval card or a "your turn" request still open kept a disconnected browser alive for its full 90 s.
+        if (useStdio)
+            mcp.WithStreamServerTransport(new EofSignalStream(Console.OpenStandardInput(), () =>
+            {
+                // Only a real client hanging up ends the questions: a Windows desktop launch has an empty stdin (EOF at once)
+                // and keeps running, with the built-in agent still asking through the same seatbelt.
+                if (!clientPipe) return;
+                try { controller.Belt.Close(); } catch { }
+                try { controller.Handoff.CancelAll(); } catch { }
+            }), Console.OpenStandardOutput());
         mcp
             .WithTools<BrowserTools>()
             .WithTools<ProfileTools>()
@@ -221,6 +231,14 @@ public static class Program
         if (useStdio && clientPipe)
             host.Services.GetRequiredService<IHostApplicationLifetime>()
                 .ApplicationStopped.Register(controller.CloseAllWindows);
+        // The host is stopping (the client went away, SIGTERM, the window closed): an approval card or a "your turn" request
+        // still open belongs to a call nobody will read. Answer them now — the host waits for running calls before it stops,
+        // so an open card kept a disconnected browser alive for the card's full 90 s, still clickable for a gone agent.
+        host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(() =>
+        {
+            try { controller.Belt.Close(); } catch { }
+            try { controller.Handoff.CancelAll(); } catch { }
+        });
 
         var hostTask = Task.Run(() => host.RunAsync());
 
@@ -299,4 +317,35 @@ public static class Program
 
     [System.Runtime.InteropServices.DllImport("kernel32")]
     private static extern uint GetFileType(IntPtr hFile);
+}
+
+/// <summary>A read-only stream over the MCP client's stdin that reports, once, when the client has closed it (end of file).</summary>
+internal sealed class EofSignalStream(Stream inner, Action onEof) : Stream
+{
+    private int _signalled;
+
+    private int Seen(int n)
+    {
+        if (n == 0 && Interlocked.Exchange(ref _signalled, 1) == 0)
+            _ = Task.Run(() => { try { onEof(); } catch { } });
+        return n;
+    }
+
+    public override int Read(byte[] buffer, int offset, int count) => Seen(inner.Read(buffer, offset, count));
+    public override int Read(Span<byte> buffer) => Seen(inner.Read(buffer));
+    public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct)
+        => Seen(await inner.ReadAsync(buffer.AsMemory(offset, count), ct).ConfigureAwait(false));
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        => Seen(await inner.ReadAsync(buffer, ct).ConfigureAwait(false));
+
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+    public override void Flush() { }
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    protected override void Dispose(bool disposing) { if (disposing) inner.Dispose(); base.Dispose(disposing); }
 }

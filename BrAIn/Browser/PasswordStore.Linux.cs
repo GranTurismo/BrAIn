@@ -16,19 +16,15 @@ namespace BrAIn.Browser;
 ///   · a fresh key is handed out only after it was stored AND read back (keyring) or written AND re-read (file);
 ///   · the file key is deleted only after the keyring returned identical bytes;
 ///   · an existing keyring item is never overwritten (a locked keyring is told apart from an empty one);
-///   · when a vault exists and no key opens it, no key is returned and nothing is written for the session.
+///   · when a vault exists and no key opens it, no key is returned and nothing is written over it (PasswordStore.cs
+///     keeps the session's changes in memory and replays them onto the vault once a key opens it).
 /// </summary>
 internal sealed partial class PasswordStore
 {
-    /// <summary>Set when a vault exists but no key could be obtained. Sticky for the process: <c>EnsureLoaded</c>
-    /// has already given up on the file, so a key that appears later (keyring unlocked in the meantime) must not
-    /// suddenly let <c>Save</c> overwrite the vault with only the entries added since.</summary>
-    private bool _linuxDenied;
-
     [SupportedOSPlatform("linux")]
-    private byte[]? LinuxKey()
+    private byte[]? LinuxKey(out KeyOutcome outcome)
     {
-        if (_linuxDenied) return null;
+        outcome = KeyOutcome.Ok;
         try
         {
             var fileKey = ReadKeyFile();
@@ -44,8 +40,10 @@ internal sealed partial class PasswordStore
                 else if (fileKey is not null && Opens(fileKey)) key = fileKey;
                 if (key is null)
                 {
-                    Console.Error.WriteLine("[passwords] the vault key is not available (" + (ringWhy ?? (ringKey is not null ? "the keyring key does not open it" : "no key found")) + "); the vault stays untouched this session");
-                    _linuxDenied = true;
+                    // A locked keyring, or none this session, may still hold the key: that is "not now". The key is gone for good
+                    // only when the keyring answered and has no item (or one that doesn't open it) and no key file opens it either.
+                    outcome = ring is LinuxSecrets.Status.Locked or LinuxSecrets.Status.Unavailable ? KeyOutcome.Unavailable : KeyOutcome.Lost;
+                    Console.Error.WriteLine("[passwords] the vault key is not available (" + (ringWhy ?? (ringKey is not null ? "the keyring key does not open it" : "no key found")) + "); the vault stays untouched");
                     return null;
                 }
             }
@@ -71,13 +69,13 @@ internal sealed partial class PasswordStore
             if (ring == LinuxSecrets.Status.NotFound && StoreAndVerify(fresh)) return fresh;
             if (WriteKeyFile(fresh)) return fresh;
             Console.Error.WriteLine("[passwords] could not store a vault key anywhere; passwords are kept in memory only this session");
-            _linuxDenied = true;
+            outcome = KeyOutcome.Unavailable;
             return null;
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine("[passwords] vault key error: " + ex.Message);
-            _linuxDenied = true;
+            outcome = KeyOutcome.Unavailable;
             return null;
         }
     }
@@ -170,43 +168,7 @@ internal sealed partial class PasswordStore
     private enum Vault { None, Sealed }
 
     /// <summary><see cref="Vault.Sealed"/> when passwords.dat exists and has the shape of a vault (so only its key
-    /// opens it); anything else — missing, empty, not our JSON — holds nothing to protect.</summary>
-    private Vault VaultKind()
-    {
-        try
-        {
-            if (!File.Exists(_path)) return Vault.None;
-            return TryReadVault(out _, out _) ? Vault.Sealed : Vault.None;
-        }
-        catch { return Vault.None; }
-    }
-
-    private bool TryReadVault(out byte[] nonce, out byte[] data)
-    {
-        nonce = data = Array.Empty<byte>();
-        try
-        {
-            using var parsed = JsonDocument.Parse(File.ReadAllText(_path));
-            var doc = parsed.RootElement;
-            nonce = Convert.FromBase64String(doc.GetProperty("n").GetString()!);
-            data = Convert.FromBase64String(doc.GetProperty("d").GetString()!);
-            return nonce.Length == 12 && data.Length >= 16;
-        }
-        catch { return false; }
-    }
-
-    /// <summary>True when AES-GCM authenticates the vault under this key (the plaintext is discarded at once).</summary>
-    private bool Opens(byte[] key)
-    {
-        if (!TryReadVault(out var nonce, out var data)) return false;
-        var plain = new byte[data.Length - 16];
-        try
-        {
-            using var gcm = new AesGcm(key, 16);
-            gcm.Decrypt(nonce, data[..^16], data[^16..], plain);
-            return true;
-        }
-        catch { return false; }
-        finally { CryptographicOperations.ZeroMemory(plain); }
-    }
+    /// opens it); anything else — missing, empty, not our JSON — holds nothing to protect here (PasswordStore.cs keeps a
+    /// damaged file aside before a new vault is written over it).</summary>
+    private Vault VaultKind() => VaultShape() == Shape.Sealed ? Vault.Sealed : Vault.None;
 }

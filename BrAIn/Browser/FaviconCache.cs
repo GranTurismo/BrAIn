@@ -106,7 +106,7 @@ internal sealed class FaviconCache
             {
                 Dictionary<string, string> snap;
                 lock (_lock) snap = new Dictionary<string, string>(_icons);
-                File.WriteAllText(_path, JsonSerializer.Serialize(snap));
+                BrowserController.WriteFileAtomic(_path, JsonSerializer.Serialize(snap));
             }
             catch { /* non-fatal */ }
         });

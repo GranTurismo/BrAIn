@@ -1710,18 +1710,32 @@
             '<button class="xx">' + SVG.close + '</button></span>' +
             '<span class="btns"><button class="nv">Never</button><button class="sv">Save</button></span>';
     }
-    function showPwSave(sh, o, u, p) {
+    // The host keeps the login it captured at submit time; this card only shows site + user name (masked when the page
+    // showing it is not that site) and answers save / never / dismiss. err: the host could not write the vault to disk.
+    function showPwSave(sh, o, u, err) {
         var b = sh.getElementById('pwsave');
-        pwSaveData = { u: u, p: p };
+        pwSaveData = true;
         var host = o;
         try { host = new URL(o).hostname.replace(/^www\./, ''); } catch (e) { }
-        b.innerHTML = H(pwSaveHtml(host, u));
         var hide = function () { b.style.display = 'none'; pwSaveData = null; };
-        b.querySelector('.sv').addEventListener('click', function () {
-            if (pwSaveData) send('pwsave:' + JSON.stringify(pwSaveData));
+        if (err) {
+            b.innerHTML = H('<span class="top"><span class="k">' + SVG.key + '</span><span class="tx">Password for <b>' + esc(host) +
+                '</b> is kept until you quit BrAIn, not saved to disk: ' + esc(String(err)) + '</span><button class="xx">' + SVG.close + '</button></span>');
+            b.querySelector('.xx').addEventListener('click', hide);
+            clearTimeout(b._t);
+            b._t = setTimeout(hide, 25000);
+            b.style.display = 'flex';
+            return;
+        }
+        b.innerHTML = H(pwSaveHtml(host, u));
+        // Real clicks only, through the listener captured before the page's scripts ran: a page that wraps addEventListener
+        // could otherwise grab these handlers and "click" Save itself.
+        rawOn(b.querySelector('.sv'), 'click', function (e) {
+            if (!e || !e.isTrusted) return;
+            if (pwSaveData) send('pwsave');
             hide();
         });
-        b.querySelector('.nv').addEventListener('click', function () { send('pwskip'); hide(); });
+        rawOn(b.querySelector('.nv'), 'click', function (e) { if (!e || !e.isTrusted) return; send('pwskip'); hide(); });
         b.querySelector('.xx').addEventListener('click', function () { send('pwdismiss'); hide(); });
         clearTimeout(b._t);
         b._t = setTimeout(hide, 25000);
@@ -8363,7 +8377,7 @@
                     } else if (j && j.b === 23) {
                         onPwCreds(sh, j.items || []);
                     } else if (j && j.b === 24) {
-                        showPwSave(sh, j.o, j.u, j.p);
+                        showPwSave(sh, j.o, j.u, j.err);
                     } else if (j && j.b === 26) {
                         onPwFill(sh, j);
                     } else if (j && j.b === 28) {

@@ -9,15 +9,29 @@ namespace BrAIn.Browser.Linux;
 /// afterwards (new logins, trackers, logouts) lives in memory and is dropped with the last ghost tab; the real
 /// session is never written to. Only cookies are copied; sites that keep their sign-in in localStorage /
 /// IndexedDB open signed out.
+///
+/// The copy holds a reference on the ghost session's data manager (which owns the destination cookie manager) until its
+/// last callback has run: closing the last ghost tab mid-copy drops the session, and the remaining add_cookie calls and
+/// their callbacks must not touch freed memory.
 /// </summary>
 internal static unsafe partial class LinuxTabs
 {
     private sealed class SeedState
     {
         public IntPtr Dst;
+        public IntPtr DstMgr;   // the ghost session's data manager, referenced for the whole copy
         public List<IntPtr> Cookies = new();
         public int Left;
         public readonly TaskCompletionSource Tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Ends the copy: lets go of the session, finishes the task.</summary>
+        public void Done()
+        {
+            var m = DstMgr;
+            DstMgr = IntPtr.Zero;
+            if (m != IntPtr.Zero) GLib.g_object_unref(m);
+            Tcs.TrySetResult();
+        }
     }
 
     /// <summary>True while the seeded ghost session exists (it lives until the last ghost tab closes).</summary>
@@ -37,11 +51,11 @@ internal static unsafe partial class LinuxTabs
         if (!WebKit.Has("webkit_cookie_manager_get_all_cookies")) return Task.CompletedTask;
         var src = WebKit.webkit_website_data_manager_get_cookie_manager(
             WebKit.webkit_web_context_get_website_data_manager(LinuxEngine.Persistent));
-        var dst = WebKit.webkit_website_data_manager_get_cookie_manager(
-            WebKit.webkit_web_context_get_website_data_manager(ctx));
+        var dstMgr = WebKit.webkit_web_context_get_website_data_manager(ctx);
+        var dst = dstMgr == IntPtr.Zero ? IntPtr.Zero : WebKit.webkit_website_data_manager_get_cookie_manager(dstMgr);
         if (src == IntPtr.Zero || dst == IntPtr.Zero) return Task.CompletedTask;
 
-        var st = new SeedState { Dst = dst };
+        var st = new SeedState { Dst = dst, DstMgr = GLib.g_object_ref(dstMgr) };
         WebKit.webkit_cookie_manager_get_all_cookies(src, IntPtr.Zero,
             (IntPtr)(delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, void>)&GotCookies, GLib.Stash(st));
         return st.Tcs.Task;
@@ -58,13 +72,13 @@ internal static unsafe partial class LinuxTabs
             GLib.TakeError(err);
             st.Cookies = GLib.ListItems(list);
             GLib.g_list_free(list);
-            if (st.Cookies.Count == 0) { st.Tcs.TrySetResult(); return; }
-            st.Left = st.Cookies.Count;
-            foreach (var c in st.Cookies)
-                WebKit.webkit_cookie_manager_add_cookie(st.Dst, c, IntPtr.Zero,
-                    (IntPtr)(delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, void>)&CookieAdded, GLib.Stash(st));
         }
-        catch { st.Tcs.TrySetResult(); }
+        catch { st.Cookies.Clear(); }
+        if (st.Cookies.Count == 0) { st.Done(); return; }
+        st.Left = st.Cookies.Count;
+        foreach (var c in st.Cookies)
+            WebKit.webkit_cookie_manager_add_cookie(st.Dst, c, IntPtr.Zero,
+                (IntPtr)(delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, void>)&CookieAdded, GLib.Stash(st));
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
@@ -76,7 +90,7 @@ internal static unsafe partial class LinuxTabs
         if (Interlocked.Decrement(ref st.Left) > 0) return;
         foreach (var c in st.Cookies) Soup.soup_cookie_free(c);
         st.Cookies.Clear();
-        st.Tcs.TrySetResult();
+        st.Done();
     }
 }
 

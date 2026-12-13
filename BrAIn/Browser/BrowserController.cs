@@ -411,7 +411,12 @@ public sealed partial class BrowserController : IAsyncDisposable
             "BrAIn",
             $"profile-{Environment.ProcessId}");
         _storeDir = Path.GetDirectoryName(_userDataDir)!;
-        Directory.CreateDirectory(_userDataDir);
+        // The web engine's own folders (cookies, logins, site storage). Windows keeps them in one stable folder so a restart,
+        // update or crash no longer signs the user out of every site (WinWebViewDirs); macOS and Linux are unchanged.
+        (_webviewDir, _webviewTabsDir, _webviewStable) = IsWindows
+            ? WinWebViewDirs()
+            : (Path.Combine(_userDataDir, "webview"), Path.Combine(_userDataDir, "webview-tabs"), false);
+        if (!_webviewStable) Directory.CreateDirectory(_userDataDir);
         _pw = new PasswordStore(_storeDir);
         SitePermissions.Init(_storeDir);
         Activity = new BrAIn.Mcp.ActivityLog(_storeDir);
@@ -435,6 +440,9 @@ public sealed partial class BrowserController : IAsyncDisposable
         Recorder = new BrAIn.Mcp.FlowRecorder();
         Recorder.Changed += () => PushRec();
         LoadStores();
+        // The updater ends the process with Environment.Exit while the tabs are still open: write a pending session save
+        // first (a no-op after a normal window close, which already flushed and froze it).
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { FlushSession(freeze: true); } catch { } };
         Downloads.Changed += PushDownloads;
         Task.Run(CleanupStaleProfiles);
         // Release check in the background; the menu badge lights up if one lands.
@@ -451,34 +459,46 @@ public sealed partial class BrowserController : IAsyncDisposable
         e.EnumerateArray().Select(v => v.ValueKind == JsonValueKind.String ? v.GetString() : null)
          .Where(v => v is not null && allowed.Contains(v)).Select(v => v!).Distinct().ToArray();
 
-    private void LoadStores()
+    /// <summary>Reads one store file. A file that can't be parsed is renamed to <c>name.corrupt-&lt;time&gt;</c> (so the next save
+    /// can't silently replace what was in it) and the other files still load: one bad file used to blank all of them.</summary>
+    private void LoadStoreFile(string name, Action<JsonElement> read)
     {
+        var path = Path.Combine(_storeDir, name);
         try
         {
-            var bmPath = Path.Combine(_storeDir, "bookmarks.json");
-            if (File.Exists(bmPath))
-            {
-                foreach (var el in JsonDocument.Parse(File.ReadAllText(bmPath)).RootElement.EnumerateArray())
+            if (!File.Exists(path)) return;
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            read(doc.RootElement);
+        }
+        catch (Exception ex)
+        {
+            Log($"store file {name} could not be read ({ex.GetType().Name}); kept as {name}.corrupt and starting it fresh");
+            try { File.Move(path, path + ".corrupt-" + DateTimeOffset.UtcNow.ToUnixTimeSeconds(), overwrite: true); } catch { }
+        }
+    }
+
+    private void LoadStores()
+    {
+        LoadStoreFile("bookmarks.json", root =>
+        {
+                foreach (var el in root.EnumerateArray())
                     _bookmarks.Add((
                         el.GetProperty("u").GetString() ?? "",
                         el.TryGetProperty("t", out var t) ? t.GetString() : null,
                         el.TryGetProperty("i", out var i) ? i.GetString() : null));
-            }
-            var hPath = Path.Combine(_storeDir, "history.json");
-            if (File.Exists(hPath))
-            {
-                foreach (var el in JsonDocument.Parse(File.ReadAllText(hPath)).RootElement.EnumerateArray())
+        });
+        LoadStoreFile("history.json", root =>
+        {
+                foreach (var el in root.EnumerateArray())
                     _history.Add(new HistoryEntry(
                         el.GetProperty("u").GetString() ?? "",
                         el.TryGetProperty("t", out var t) ? t.GetString() : null,
                         el.TryGetProperty("i", out var i) ? i.GetString() : null,
                         el.TryGetProperty("d", out var d) && d.ValueKind == JsonValueKind.Number ? d.GetInt64() : 0,
                         el.TryGetProperty("v", out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 1));
-            }
-            var pPath = Path.Combine(_storeDir, "prefs.json");
-            if (File.Exists(pPath))
-            {
-                var root = JsonDocument.Parse(File.ReadAllText(pPath)).RootElement;
+        });
+        LoadStoreFile("prefs.json", root =>
+        {
                 if (root.TryGetProperty("tbh", out var tbh)) _tbHide = ReadIds(tbh, TbBuiltinIds);
                 if (root.TryGetProperty("tbx", out var tbx)) _tbExtra = ReadIds(tbx, TbExtraIds);
                 _welcomed = root.TryGetProperty("welcomed", out var wel) && wel.ValueKind == JsonValueKind.True;
@@ -502,67 +522,305 @@ public sealed partial class BrowserController : IAsyncDisposable
                             _keyBinds[kv.Name] = kv.Value.GetString() ?? "";
                 QcLoad(root);
                 ApplyRwConfig();
-            }
-            var kPath = Path.Combine(_storeDir, "pwskip.json");
-            if (File.Exists(kPath))
-            {
-                foreach (var el in JsonDocument.Parse(File.ReadAllText(kPath)).RootElement.EnumerateArray())
+        });
+        LoadStoreFile("pwskip.json", root =>
+        {
+                foreach (var el in root.EnumerateArray())
                     if (el.GetString() is { } o && o.Length > 0) _pwSkip.Add(o);
-            }
-            var sPath = Path.Combine(_storeDir, "session.json");
-            if (File.Exists(sPath))
-            {
-                _savedSession = JsonDocument.Parse(File.ReadAllText(sPath)).RootElement
+        });
+        LoadStoreFile("session.json", root =>
+        {
+                _savedSession = root
                     .EnumerateArray().Select(e => e.GetString() ?? "")
                     .Where(u => u.Length > 0).ToList();
-            }
-        }
-        catch { /* corrupt/absent store — start fresh */ }
+        });
     }
 
     /// <summary>Persist the open non-private tab URLs ~800ms after the last
     /// mutation — nav/reorder churn shouldn't hammer the disk.</summary>
     private void SaveSessionSoon()
     {
+        if (Volatile.Read(ref _sessionFrozen)) return;
         if (Interlocked.Exchange(ref _sessionDirty, 1) != 0) return;
         _ = Task.Run(async () =>
         {
             await Task.Delay(800);
-            Interlocked.Exchange(ref _sessionDirty, 0);
-            if (_ghost) return; // Ghost mode: leave session.json exactly as it was
-            var urls = Tabs.All
-                .Where(t => !t.IsClosed && !t.IsPrivate &&
-                    t.LastUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                .Select(t => t.LastUrl).ToList();
-            SaveStore("session.json", urls);
+            if (Interlocked.Exchange(ref _sessionDirty, 0) == 0) return; // already written by FlushSession
+            WriteSession();
         });
     }
 
-    private void SaveStore(string name, object rows)
+    /// <summary>Set once the window starts closing: the tabs are being torn down from then on, and a save scheduled
+    /// before that must not record the half-closed (or empty) set over the session that was just flushed.</summary>
+    private bool _sessionFrozen;
+
+    /// <summary>Writes a pending session save right away (window closing, SIGTERM, update restart). Without it a
+    /// navigation in the last 800 ms before quitting never reached session.json.</summary>
+    internal void FlushSession(bool freeze)
     {
-        try { File.WriteAllText(Path.Combine(_storeDir, name), JsonSerializer.Serialize(rows)); }
-        catch { /* disk full / locked — non-fatal */ }
+        if (Volatile.Read(ref _sessionFrozen)) return;
+        if (freeze) Volatile.Write(ref _sessionFrozen, true);
+        if (Interlocked.Exchange(ref _sessionDirty, 0) == 0) return;
+        WriteSession();
     }
 
-    /// <summary>Each process needs its own WebView2 user-data folder — WebView2
-    /// environments sharing one share a single browser process, so a second
-    /// instance's AdditionalBrowserArguments (our --remote-debugging-port)
-    /// would be silently ignored. Prunes dirs left by dead processes.</summary>
+    private void WriteSession()
+    {
+        if (_ghost) return; // Ghost mode: leave session.json exactly as it was
+        var urls = Tabs.All
+            .Where(t => !t.IsClosed && !t.IsPrivate &&
+                t.LastUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            .Select(t => t.LastUrl).ToList();
+        // The previous session is still waiting behind "Restore last session" and this launch has opened no web page of
+        // its own yet (just the start page): keep it on disk. Writing [] here wiped it a second after every launch, so a
+        // crash or a quit before clicking Restore lost it for good.
+        // Once this launch has recorded web pages of its own, the old session is superseded: closing everything then is "no
+        // tabs", not "bring the old ones back".
+        var saved = _savedSession;
+        if (urls.Count > 0) _sessionSuperseded = true;
+        else if (!_sessionSuperseded && saved.Count > 0) urls = saved.ToList();
+        SaveStore("session.json", urls);
+    }
+
+    private bool _sessionSuperseded;
+
+    private static readonly object _storeWriteGate = new();
+
+    /// <summary>Writes a store file atomically: a temp file in the same folder, flushed, then renamed over the old one,
+    /// so a crash, a kill or an update restart mid-write leaves either the old file or the new one, never half of one.</summary>
+    private void SaveStore(string name, object rows)
+    {
+        try { WriteFileAtomic(Path.Combine(_storeDir, name), JsonSerializer.Serialize(rows)); }
+        catch (Exception ex) { Log($"store file {name} not saved: {ex.Message}"); /* disk full / locked — non-fatal */ }
+    }
+
+    internal static void WriteFileAtomic(string path, string text)
+    {
+        lock (_storeWriteGate)
+        {
+            var tmp = path + "." + Environment.ProcessId + ".tmp";
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+                fs.Write(bytes);
+                fs.Flush(true);
+            }
+            File.Move(tmp, path, overwrite: true);
+        }
+    }
+
+    // ---------------- web engine data folders ----------------
+    // WebView2 environments that share a user-data folder share ONE browser process, and a second process's
+    // AdditionalBrowserArguments (our --remote-debugging-port) would be silently ignored, so a folder can serve one BrAIn
+    // at a time. Up to 1.13.0 every process therefore had its own (profile-<pid>\webview), deleted at the next launch:
+    // every restart, update or crash signed the user out of every site. Windows now gives the first instance one stable
+    // folder (webview-data\webview + webview-data\webview-tabs), claimed with an exclusive lock file held for the life of
+    // the process (the system lets go of it when the process ends, crash included). A second instance running at the
+    // same time can't claim it and gets the old per-process folder: a throwaway session, deleted at a later launch.
+    // macOS and Linux keep the per-process folder exactly as before.
+
+    /// <summary>User-data folder of Photino's own webview and of the per-tab views' shared environment.</summary>
+    private readonly string _webviewDir;
+    /// <summary>User-data folder of the per-tab fallback environment (used when the shared one is refused).</summary>
+    private readonly string _webviewTabsDir;
+    /// <summary>Windows: this process owns the stable folder. Otherwise its engine data is per-process and thrown away.</summary>
+    private readonly bool _webviewStable;
+    /// <summary>The exclusive lock on the stable folder. Never closed: it is held until the process ends.</summary>
+    private static FileStream? s_webviewOwner;
+
+    /// <summary>Windows: claims the stable WebView2 folders, or falls back to this process's own throwaway ones.</summary>
+    private (string Main, string Tabs, bool Stable) WinWebViewDirs()
+    {
+        var temp = (Path.Combine(_userDataDir, "webview"), Path.Combine(_userDataDir, "webview-tabs"), false);
+        var root = Path.Combine(_storeDir, "webview-data");
+        var main = Path.Combine(root, "webview");
+        var tabs = Path.Combine(root, "webview-tabs");
+        FileStream owner;
+        try
+        {
+            Directory.CreateDirectory(root);
+            for (var i = 0; ; i++)
+            {
+                try { owner = new FileStream(Path.Combine(root, "owner.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); break; }
+                catch (IOException ex) when (i < 5 && (ex.HResult & 0xFFFF) is 32 or 33) { Thread.Sleep(60); } // a scanner peeking at it
+            }
+        }
+        catch (IOException ex) when ((ex.HResult & 0xFFFF) is 32 or 33) // sharing / lock violation: the lock is held
+        {
+            Log("web data: another BrAIn is running and owns the saved profile; this one uses a temporary profile " +
+                "(sites start signed out, and nothing from it is kept): " + Path.Combine(_userDataDir, "webview"));
+            return temp;
+        }
+        catch (Exception ex)
+        {
+            Log("web data: the saved profile can't be used (" + ex.Message + "); using a temporary profile, nothing from it is kept");
+            return temp;
+        }
+        try
+        {
+            if (!Directory.Exists(main) && !Directory.Exists(tabs))
+                MigrateLegacyWebViewData(main, tabs);
+            // the previous owner's WebView2 browser process can outlive it by a moment, and joining it with other
+            // arguments (a new debugging port) would fail: wait for it to go
+            else if (!EngineIdle(main, 6000) || !EngineIdle(tabs, 1000))
+            {
+                owner.Dispose();
+                Log("web data: the saved profile is still held by a WebView2 process that did not exit; this run uses a temporary profile");
+                return temp;
+            }
+        }
+        catch (Exception ex) { Log("web data: preparing the saved profile: " + ex.Message); }
+        s_webviewOwner = owner;
+        Log("web data: saved profile " + root);
+        return (main, tabs, true);
+    }
+
+    /// <summary>Upgrading from 1.13.0 or older: the user's sign-ins are only in the newest dead profile-&lt;pid&gt; (still on
+    /// disk: cleanup runs at launch, after this). Its WebView2 folders are moved (a rename, same volume) into the stable
+    /// location before <see cref="CleanupStaleProfiles"/> can delete them.</summary>
+    private void MigrateLegacyWebViewData(string main, string tabs)
+    {
+        string? best = null;
+        var bestAt = DateTime.MinValue;
+        try
+        {
+            foreach (var dir in Directory.EnumerateDirectories(_storeDir, "profile-*"))
+            {
+                if (!int.TryParse(Path.GetFileName(dir)["profile-".Length..], out var pid)) continue;
+                // a folder with our own id was left by an earlier process that had the same id: this one never uses it
+                if (pid != Environment.ProcessId && LegacyOwnerAlive(pid)) continue;
+                var at = LastEngineWrite(Path.Combine(dir, "webview"));
+                var at2 = LastEngineWrite(Path.Combine(dir, "webview-tabs"));
+                if (at2 > at) at = at2;
+                if (at > bestAt) { bestAt = at; best = dir; }
+            }
+        }
+        catch (Exception ex) { Log("web data: looking for the last session failed: " + ex.Message); return; }
+        if (best is null) { Log("web data: new saved profile (no earlier session to bring over)"); return; }
+        var moved = new List<string>();
+        foreach (var (from, to) in new[] { (Path.Combine(best, "webview"), main), (Path.Combine(best, "webview-tabs"), tabs) })
+        {
+            if (!Directory.Exists(Path.Combine(from, "EBWebView"))) continue;
+            EngineIdle(from, 6000); // 1.13.0's browser process may still be shutting down
+            if (MoveDir(from, to)) moved.Add(Path.GetFileName(from));
+        }
+        Log(moved.Count > 0
+            ? $"web data: brought the last session's sign-ins over from {Path.GetFileName(best)} ({string.Join(", ", moved)})"
+            : $"web data: could not bring the last session over from {Path.GetFileName(best)}; sites start signed out");
+    }
+
+    /// <summary>Whether the process that made profile-&lt;pid&gt; may still run: a process with that id exists and is the same
+    /// program as this one (Windows hands ids out again; an unrelated program with the id doesn't count). Unsure: alive.</summary>
+    private static bool LegacyOwnerAlive(int pid)
+    {
+        System.Diagnostics.Process p;
+        try { p = System.Diagnostics.Process.GetProcessById(pid); }
+        catch { return false; }
+        using (p)
+        {
+            try
+            {
+                using var me = System.Diagnostics.Process.GetCurrentProcess();
+                return string.Equals(p.ProcessName, me.ProcessName, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return true; }
+        }
+    }
+
+    /// <summary>When a WebView2 user-data folder was last written to (its cookies, preferences, local state);
+    /// <see cref="DateTime.MinValue"/> when the engine never ran in it.</summary>
+    private static DateTime LastEngineWrite(string udf)
+    {
+        try
+        {
+            var eb = Path.Combine(udf, "EBWebView");
+            if (!Directory.Exists(eb)) return DateTime.MinValue;
+            var t = Directory.GetLastWriteTimeUtc(eb);
+            foreach (var p in new[]
+            {
+                Path.Combine(eb, "Local State"), Path.Combine(eb, "Default"), Path.Combine(eb, "Default", "Preferences"),
+                Path.Combine(eb, "Default", "Cookies"), Path.Combine(eb, "Default", "Network", "Cookies"),
+                Path.Combine(eb, "Default", "Network", "Cookies-journal"),
+            })
+            {
+                var w = File.Exists(p) ? File.GetLastWriteTimeUtc(p) : Directory.Exists(p) ? Directory.GetLastWriteTimeUtc(p) : DateTime.MinValue;
+                if (w > t) t = w;
+            }
+            return t;
+        }
+        catch { return DateTime.MinValue; }
+    }
+
+    /// <summary>True once no WebView2 browser process holds <paramref name="udf"/>: Chromium keeps EBWebView\lockfile open
+    /// (and deletes it on close) for as long as it runs. Waits up to <paramref name="waitMs"/>.</summary>
+    private static bool EngineIdle(string udf, int waitMs)
+    {
+        var lockFile = Path.Combine(udf, "EBWebView", "lockfile");
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                if (!File.Exists(lockFile)) return true;
+                using (new FileStream(lockFile, FileMode.Open, FileAccess.Read, FileShare.None)) { }
+                return true; // left over (power loss): nobody holds it
+            }
+            catch (FileNotFoundException) { return true; }
+            catch (DirectoryNotFoundException) { return true; }
+            catch (IOException) { /* held by a running WebView2 browser process */ }
+            catch (UnauthorizedAccessException) { /* being deleted: that process is ending */ }
+            if (sw.ElapsedMilliseconds >= waitMs) return false;
+            Thread.Sleep(100);
+        }
+    }
+
+    /// <summary>Renames a folder, retrying for a moment while something (a virus scanner, a process that is just
+    /// ending) still has a file in it open.</summary>
+    private static bool MoveDir(string from, string to)
+    {
+        for (var i = 0; ; i++)
+        {
+            try { Directory.Move(from, to); return true; }
+            catch (Exception ex) when (i < 15 && (ex is UnauthorizedAccessException
+                || (ex is IOException && (ex.HResult & 0xFFFF) is 5 or 32 or 33))) // access denied, sharing / lock violation
+            {
+                Thread.Sleep(200);
+            }
+            catch (Exception ex) { Log($"web data: moving {from} failed: {ex.Message}"); return false; }
+        }
+    }
+
+    /// <summary>Prunes the per-process profile-&lt;pid&gt; folders of processes that are gone. Never the folder this process
+    /// uses; Windows' stable folder (webview-data) is not a profile-* folder and is never a candidate.</summary>
     private void CleanupStaleProfiles()
     {
         var root = Path.GetDirectoryName(_userDataDir)!;
         foreach (var dir in Directory.EnumerateDirectories(root, "profile-*"))
         {
             var name = Path.GetFileName(dir);
-            if (!int.TryParse(name["profile-".Length..], out var pid)
-                || pid == Environment.ProcessId)
-                continue;
-            try { System.Diagnostics.Process.GetProcessById(pid); }
-            catch
+            if (!int.TryParse(name["profile-".Length..], out var pid)) continue;
+            if (Under(_webviewDir, dir) || Under(_webviewTabsDir, dir)) continue; // in use by this process
+            if (pid == Environment.ProcessId)
             {
-                try { Directory.Delete(dir, recursive: true); }
-                catch { /* locked files — leave it */ }
+                // the folder this process uses — unless it runs on the stable folder: then one with its id was left
+                // by an earlier process that had the same id
+                if (!_webviewStable) continue;
             }
+            else
+            {
+                try { System.Diagnostics.Process.GetProcessById(pid); continue; }
+                catch { /* gone */ }
+            }
+            try { Directory.Delete(dir, recursive: true); }
+            catch { /* locked files — leave it */ }
+        }
+
+        static bool Under(string path, string dir)
+        {
+            var d = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir));
+            var p = Path.GetFullPath(path);
+            return string.Equals(p, d, StringComparison.OrdinalIgnoreCase)
+                || p.StartsWith(d + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
         }
     }
 
@@ -630,7 +888,7 @@ public sealed partial class BrowserController : IAsyncDisposable
             .SetGrantBrowserPermissions(_grantPermissions)
             .SetJavascriptClipboardAccessEnabled(true)
             .SetUserAgent(DesktopUserAgent)
-            .SetTemporaryFilesPath(Path.Combine(_userDataDir, "webview"));
+            .SetTemporaryFilesPath(_webviewDir); // Windows: the WebView2 user-data folder (WinWebViewDirs)
         if (Chromeless) window.SetChromeless(true);
         window.IconFile = ResolveIconPath();
 
@@ -744,6 +1002,7 @@ public sealed partial class BrowserController : IAsyncDisposable
         }
         window.RegisterWindowClosingHandler((_, _) =>
         {
+            try { FlushSession(freeze: true); } catch { }
             try { _winTabs?.CloseAll(); } catch { }
             tab.IsClosed = true;
             Tabs.Remove(tab.Id);
@@ -940,7 +1199,11 @@ public sealed partial class BrowserController : IAsyncDisposable
 
             _nsWindowNumber = number;
             first.MacWindowNumber = number;
-            NativeShell.PopupOnNewTab = url => _ = Task.Run(() => NewTabAsync(url, default));
+            NativeShell.PopupOnNewTab = (view, url) =>
+            {
+                var opener = view == IntPtr.Zero ? null : Tabs.All.FirstOrDefault(t => t.NativeView == view) ?? (PerTab ? null : DocTab);
+                _ = Task.Run(() => NewTabLikeAsync(opener, url));
+            };
             NativeShell.PopupLog = Log;
             if (OperatingSystem.IsMacOS()) { Mac.WkPermissions.GrantAll = _grantPermissions; Mac.WkPermissions.Log = Log; }
             NativeShell.PopupBlocks = (view, openerUrl, url) => QcBlocksPopup(
@@ -1078,19 +1341,19 @@ public sealed partial class BrowserController : IAsyncDisposable
                 Log = Log,
                 OnMessage = OnPageViewMessage,
                 OnAudible = (id, on) => { if (Tabs.Find(id) is { } t) SetTabAudible(t, on); },
-                OnNewTab = url => _ = NewTabAsync(url, default),
+                OnNewTab = (id, url) => _ = NewTabLikeAsync(Tabs.Find(id), url),
                 BlockPopup = (id, opener, url) => Tabs.Find(id) is { } t && QcBlocksPopup(t, opener, url),
                 OnFullScreen = PageFullScreen,
             };
             _winTabs = ws;
 
             var shared = new Win.WinTabs.EnvConfig(
-                Path.Combine(_userDataDir, "webview"),
+                _webviewDir,
                 PhotinoBrowserArgs($"--remote-debugging-port={CdpPort!.Value}"),
                 CdpPort!.Value);
             var privPort = FindFreePort();
             var fallback = new Win.WinTabs.EnvConfig(
-                Path.Combine(_userDataDir, "webview-tabs"),
+                _webviewTabsDir,
                 PhotinoBrowserArgs($"--remote-debugging-port={privPort}"),
                 privPort);
             await ws.InitializeAsync(shared, fallback);
@@ -1813,6 +2076,7 @@ public sealed partial class BrowserController : IAsyncDisposable
     {
         await _windowCreated.Task.WaitAsync(ct);
         var main = _mainWindow ?? throw new InvalidOperationException("Browser window not initialized");
+        if (priv) RefusePrivateTabIfNeeded(); // a private tab that couldn't keep its data apart is refused, never faked
         // Ghost mode with "Keep my cookies & logins" (and not an explicitly private tab): the tab is
         // private as ever, but its site data starts as a copy of the user's cookies. A duplicate of
         // such a tab passes ghostLogins to stay the same kind.
@@ -1963,16 +2227,10 @@ public sealed partial class BrowserController : IAsyncDisposable
         var wasActive = Tabs.Active?.Id == tab.Id;
         var idx = Tabs.IndexOf(tab.Id);
         if (PerTab) return await ClosePerTabAsync(tab, wasActive, idx, ct);
-        if (tab.IsPrivate)
-        {
-            // Never resurface private tabs via reopen — and wipe their site
-            // data so cookies/logins from the private session don't leak.
-            // (Not for a ghost tab that kept the user's cookies: in this shared-view mode it
-            // runs on the real store, and wiping the origin would sign the user out.)
-            if (!tab.GhostLogins && tab.LastUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                _ = ClearPrivateSiteDataAsync(tab.LastUrl);
-        }
-        else if (tab.LastUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        // Private (Ghost mode) tabs never resurface via reopen. Their site data is NOT wiped: this shared-view mode has one
+        // store for every tab, so wiping the closed tab's origin signed the user out of that site in their normal tabs
+        // while every other site it touched stayed. Explicit private tabs are refused here (PrivateTabRefusal).
+        if (!tab.IsPrivate && tab.LastUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
             _closedTabs.Push((tab.LastUrl, tab.LastIcon));
         Tabs.Remove(tab.Id);
         _rw.RemoveTab(tab.Id); // a closed tab takes its Rewind history with it
@@ -2034,16 +2292,27 @@ public sealed partial class BrowserController : IAsyncDisposable
         return true;
     }
 
-    /// <summary>Best-effort origin wipe after a private tab closes.</summary>
-    private async Task ClearPrivateSiteDataAsync(string url)
+    /// <summary>Why a private tab could not be private right now, or null when it can. Such a request is refused (never
+    /// quietly opened as a normal tab): someone who asked for a private tab would otherwise sign in, believing it is
+    /// forgotten on close, in a tab whose cookies, logins and history stay.</summary>
+    private string? PrivateTabRefusal() =>
+        // shared-view mode (Windows when per-tab views are off or failed to start, macOS --no-split / --no-toolbar):
+        // one site-data store for every tab — nothing a private tab does can be kept apart or wiped alone
+        !PerTab ? "Private tabs aren't available in this window: all its tabs share one set of cookies and logins, so a private tab couldn't keep anything apart."
+        // Windows per-tab views on a WebView2 Runtime without InPrivate views (older than 101)
+        : WinPerTab && _winTabs is { PrivateSupported: false } ? "Private tabs need a newer Microsoft Edge WebView2 Runtime. Update it (Windows Update installs it), then try again."
+        : null;
+
+    /// <summary>A private tab was asked for that can't be private: tell the user (toast) and the caller (an MCP agent gets
+    /// the message), and put the toolbar back — it paints the private start page before the host answers.</summary>
+    private void RefusePrivateTabIfNeeded()
     {
-        try
-        {
-            var origin = new Uri(url).GetLeftPart(UriPartial.Authority);
-            var d = _driverTab?.Driver;
-            if (d is not null) await d.ClearSiteDataAsync(origin, CancellationToken.None);
-        }
-        catch { /* profile teardown in flight — ignore */ }
+        if (PrivateTabRefusal() is not { } why) return;
+        Log("private tab refused: " + why);
+        if (UiTab() is { } ui) PushImageToast(ui, why, true);
+        _lastPushedStateJson = null;
+        PushChromeStateAll();
+        throw new ModelContextProtocol.McpException(why);
     }
 
     /// <summary>Closes every window — called when the MCP host stops (stdio
@@ -2404,7 +2673,13 @@ public sealed partial class BrowserController : IAsyncDisposable
                             PushChromeStateAll();
                             break;
                         case "home": await NavigateAsync("newtab", active); break;
-                        case "newtab": await NewTabAsync(string.IsNullOrEmpty(arg) ? null : arg, default); break;
+                        case "newtab":
+                            // A link opened in a new tab from a page (middle/Ctrl-click, "Open link in new tab", target=_blank)
+                            // is the same kind of tab as the page: a private tab's links must not open in the normal profile.
+                            // The toolbar's own "+" and its address bar open normal tabs as before.
+                            if (!fromBar && !string.IsNullOrEmpty(arg)) await NewTabLikeAsync(PerTab ? tab : active, arg);
+                            else await NewTabAsync(string.IsNullOrEmpty(arg) ? null : arg, default);
+                            break;
                         case "imgcopy": case "imgsave": await ImageAsync(PerTab ? tab : active, verb == "imgsave", arg); break;
                         case "newprivtab": await NewTabAsync(string.IsNullOrEmpty(arg) ? null : arg, default, priv: true); break;
                         case "ghost": SetGhost(arg == "" ? !_ghost : arg == "1"); break;
@@ -2452,6 +2727,7 @@ public sealed partial class BrowserController : IAsyncDisposable
                                 _savedSession = new List<string>();
                                 foreach (var u in urls) await NewTabAsync(u, default);
                                 PushChromeStateAll();
+                                SaveSessionSoon();
                                 break;
                             }
                         case "switchtab": if (arg.Length > 0) await ActivateWindowAsync(arg); break;
@@ -2471,7 +2747,7 @@ public sealed partial class BrowserController : IAsyncDisposable
                             break;
                         case "dupetab":
                             if (Tabs.FindByPrefix(arg) is { } src)
-                                await NewTabAsync(src.LastUrl, default);
+                                await DuplicateTabAsync(src); // a private tab's duplicate stays private
                             break;
                         case "reloadtab":
                             if (!PerTab) await ActivateWindowAsync(arg);
@@ -2630,7 +2906,10 @@ public sealed partial class BrowserController : IAsyncDisposable
                         // prompt (b:24), and the manager page lists all (b:25).
                         case "pwlist": await PushPwCreds(tab); break;
                         case "pwcand": PwCandidate(tab, arg); break;
-                        case "pwsave": _pwPending.TryGetValue(tab.Id, out var pps); PwSave(tab, arg, pps.O); _pwPending.Remove(tab.Id); break;
+                        case "pwsave":
+                            // The login saved is the one captured host-side at submit time; the page's answer only says "save".
+                            if (_pwPending.Remove(tab.Id, out var pps)) PwSave(tab, pps.O, pps.U, pps.P);
+                            break;
                         case "pwskip": _pwPending.TryGetValue(tab.Id, out var ppk); PwSkip(tab, ppk.O); _pwPending.Remove(tab.Id); break;
                         case "pwdismiss": _pwPending.Remove(tab.Id); break;
                         case "pwget": PushPwAll(tab); break;
@@ -2911,6 +3190,12 @@ public sealed partial class BrowserController : IAsyncDisposable
     /// bar mounts before first paint on about: pages (zero-gap = no flicker).
     /// <paramref name="animate"/> plays the page's entrance rise — first
     /// launch only; tab opens/switches paint final state instantly.</summary>
+    /// <summary>Marks BrAIn's own pages (about:passwords, about:history, ...) for <see cref="RefreshTabInfoAsync"/>: a random
+    /// value per launch, written only into the HTML the host renders itself. The page flags it used to trust
+    /// (<c>window.__brainPw = 1</c> ...) can be set by any web page, and turned that page into "about:passwords" for the
+    /// command checks in MessageTrust — on Windows, where a page can reach the host directly, that exposed the vault.</summary>
+    private readonly string _internalMark = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+
     private string InjectBootState(string html, bool animate = false)
     {
         // '<' inside a <script> would break parsing — escape it in the JSON.
@@ -2921,7 +3206,7 @@ public sealed partial class BrowserController : IAsyncDisposable
         // first paint. Ship it as inert text/plain (no compile) and eval only
         // when the injection is missing (driver not bound yet, first launch).
         return html.Replace("</head>",
-            "<script>window.__brainBoot=" + json +
+            "<script>window.__brainInt=\"" + _internalMark + "\";window.__brainBoot=" + json +
             ";window.__brainPageAnim=" + (animate ? "true" : "false") +
             (animate ? ";document.documentElement.className+=' anim'" : "") + ";" +
             "try{window.__brainChrome&&__brainChrome.applyBoot()}catch(e){}</script>" +
@@ -3770,25 +4055,29 @@ public sealed partial class BrowserController : IAsyncDisposable
     /// <summary>The live document's own origin — an eval of location.href on
     /// the tab's driver, with tab.LastUrl as fallback. pwlist asks at
     /// document-start, when LastUrl can still be the *previous* page.</summary>
-    private async Task<string?> DocOriginAsync(BrowserTab tab)
+    private Task<string?> DocOriginAsync(BrowserTab tab)
     {
-        try
-        {
-            var d = (DocTab ?? tab).Driver ?? _driverTab?.Driver;
-            if (d is { SupportsEval: true })
-            {
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                var r = await d.EvaluateAsync("location.href", false, cts.Token);
-                if (r?.ValueKind == JsonValueKind.String)
-                {
-                    var o = OriginOf(r.Value.GetString()!);
-                    if (o is not null) return o;
-                }
-            }
-        }
-        catch { }
-        return OriginOf(tab.LastUrl);
+        // The engine's own record of the address. This used to evaluate location.href in the page, and a page can make
+        // that answer anything (it runs in the page's world) — so evil.example could ask for bank.example's saved logins.
+        var t = PerTab ? tab : (DocTab ?? tab);
+        string? native = null;
+        try { native = NativeUrlOf(t); } catch { }
+        return Task.FromResult(OriginOf(native ?? t.LastUrl));
     }
+
+    /// <summary>The address the engine shows for the tab's document right now, or null where the host can't ask the engine
+    /// (Windows' shared-view mode). Never comes from the page's own JavaScript.</summary>
+    private string? NativeUrlOf(BrowserTab tab)
+    {
+        if (tab.IsClosed) return null;
+        if (tab.WinView is Win.WinTabs.View wv) return _winTabs?.Url(wv);
+        return (tab.Driver as Drivers.WebKitDriver)?.NativeUrl();
+    }
+
+    /// <summary>An address reported for a tab is taken only when it is not one of BrAIn's own about: pages: those are set by
+    /// the host when it renders them (LoadInternalPageAsync), never adopted from what a document says.</summary>
+    private static string? WebUrlOrKeep(string? url, string? keep)
+        => string.IsNullOrEmpty(url) || MessageTrust.IsInternalUrl(url) ? keep : url;
 
     // ---------------- OS unlock gate ----------------
 
@@ -3941,6 +4230,12 @@ public sealed partial class BrowserController : IAsyncDisposable
             // (evaluating now could already see the landing page). The arg's
             // o is still normalized through OriginOf so junk can't pass.
             var o = OriginOf(j.TryGetProperty("o", out var oo) ? oo.GetString() ?? "" : "");
+            // The page says which site the login belongs to; only believe it when the host's own record agrees (the address the
+            // tab was on — LastUrl still names the login page at pagehide — or the engine's current one). A page could otherwise
+            // offer "Save password for bank.example" and plant its own login for that site in the vault.
+            string? nativeO = null;
+            try { nativeO = OriginOf(NativeUrlOf(tab) ?? ""); } catch { }
+            if (o is null || (o != OriginOf(tab.LastUrl) && o != nativeO)) return;
             var u = j.TryGetProperty("u", out var uu) ? uu.GetString() ?? "" : "";
             var p = j.TryGetProperty("p", out var pp) ? pp.GetString() ?? "" : "";
             if (o is null || p.Length == 0 || _pwSkip.Contains(o) || _pw.HasExact(o, u, p)) return;
@@ -3967,20 +4262,26 @@ public sealed partial class BrowserController : IAsyncDisposable
         if (!_pwPending.TryGetValue(key, out var pp) || tab.IsClosed) return;
         if (pp.Attempts >= 2) { _pwPending.Remove(key); return; }
         _pwPending[key] = pp with { Attempts = pp.Attempts + 1 };
-        PushJson(tab, JsonSerializer.Serialize(new { b = 24, o = pp.O, u = pp.U, p = pp.P }));
+        // The prompt carries no password: a page can watch what is pushed into it, and after a sign-in that redirects to
+        // another site this push lands in THAT site's page. The user name is shown in full only to the site it belongs to.
+        string? docO = null;
+        try { docO = OriginOf(NativeUrlOf(tab) ?? tab.LastUrl); } catch { }
+        var shownUser = docO == pp.O ? pp.U : PwIdentity.Mask(pp.U);
+        PushJson(tab, JsonSerializer.Serialize(new { b = 24, o = pp.O, u = shownUser }));
     }
 
     /// <summary>Save-now answer to the b:24 prompt — the origin comes from
     /// the pending entry captured at submit time, not from the page.</summary>
-    private void PwSave(BrowserTab tab, string arg, string? origin)
+    private void PwSave(BrowserTab tab, string? origin, string u, string p)
     {
         if (NoTrace(tab) || _pw is null || origin is null) return;
         try
         {
-            var j = JsonDocument.Parse(arg).RootElement;
-            var u = j.TryGetProperty("u", out var uu) ? uu.GetString() ?? "" : "";
-            var p = j.TryGetProperty("p", out var pp) ? pp.GetString() ?? "" : "";
             _pw.Upsert(origin, u, p);
+            // Kept in memory only (the keychain/keyring is locked or refused, or the vault on disk can't be opened): say so
+            // instead of letting the user believe it is saved — it would be gone after a restart.
+            if (_pw.LastProblem is { } why)
+                PushJson(tab, JsonSerializer.Serialize(new { b = 24, o = origin, err = why }));
         }
         catch { }
     }
@@ -4463,6 +4764,7 @@ public sealed partial class BrowserController : IAsyncDisposable
                   n: !!window.__brainNewTab, h: !!window.__brainHelp, y: !!window.__brainHist,
                   p: !!window.__brainImport, w: !!window.__brainPw, f: !!window.__brainFlows, k: !!window.__brainApis,
                   s: !!window.__brainShortcuts, x: !!window.__brainPersonality, o: !!window.__brainOllama, r: !!window.__brainRoadmap,
+                  m: typeof window.__brainInt === 'string' ? window.__brainInt : '',
                   i: (document.querySelector("link[rel~='icon']") || document.querySelector("link[rel='shortcut icon']") || {}).href ||
                      (/^https?:$/.test(location.protocol) ? location.origin + '/favicon.ico' : '')
                 })
@@ -4480,18 +4782,25 @@ public sealed partial class BrowserController : IAsyncDisposable
                 // Our start page is served via LoadRawString, so location.href
                 // reads about:blank — the doc flags itself so tab switching
                 // reloads the start page instead of a literal blank page.
-                var isNt = root.TryGetProperty("n", out var n) && n.GetBoolean();
-                var isHelp = root.TryGetProperty("h", out var h) && h.GetBoolean();
-                var isHist = root.TryGetProperty("y", out var y) && y.GetBoolean();
-                var isImp = root.TryGetProperty("p", out var pp) && pp.GetBoolean();
-                var isPw = root.TryGetProperty("w", out var ww) && ww.GetBoolean();
-                var isFlows = root.TryGetProperty("f", out var ff) && ff.GetBoolean();
-                var isSc = root.TryGetProperty("s", out var ss) && ss.GetBoolean();
-                var isPers = root.TryGetProperty("x", out var xx) && xx.GetBoolean();
-                var isOll = root.TryGetProperty("o", out var oo) && oo.GetBoolean();
-                var isRoad = root.TryGetProperty("r", out var rr) && rr.GetBoolean();
-                var isApis = root.TryGetProperty("k", out var kk) && kk.GetBoolean();
-                SetTabUrl(tab, isNt ? "about:newtab" : isHelp ? "about:help" : isSc ? "about:shortcuts" : isHist ? "about:history" : isImp ? "about:import" : isPw ? "about:passwords" : isFlows ? "about:flows" : isApis ? "about:apis" : isPers ? "about:personality" : isRoad ? "about:roadmap" : isOll ? "about:ollama" : root.GetProperty("u").GetString() ?? tab.LastUrl);
+                // The address comes from the engine whenever it can tell (the evaluated location.href is the page's word, and a
+                // page can make it say anything). One of BrAIn's own pages needs both: the per-launch mark only the host writes,
+                // and a document the engine does not show as a web page.
+                var native = NativeUrlOf(tab);
+                var evalUrl = root.GetProperty("u").GetString();
+                var own = root.TryGetProperty("m", out var mk) && mk.ValueKind == JsonValueKind.String && mk.GetString() == _internalMark
+                    && !(native ?? evalUrl ?? "").StartsWith("http", StringComparison.OrdinalIgnoreCase);
+                var isNt = own && root.TryGetProperty("n", out var n) && n.GetBoolean();
+                var isHelp = own && root.TryGetProperty("h", out var h) && h.GetBoolean();
+                var isHist = own && root.TryGetProperty("y", out var y) && y.GetBoolean();
+                var isImp = own && root.TryGetProperty("p", out var pp) && pp.GetBoolean();
+                var isPw = own && root.TryGetProperty("w", out var ww) && ww.GetBoolean();
+                var isFlows = own && root.TryGetProperty("f", out var ff) && ff.GetBoolean();
+                var isSc = own && root.TryGetProperty("s", out var ss) && ss.GetBoolean();
+                var isPers = own && root.TryGetProperty("x", out var xx) && xx.GetBoolean();
+                var isOll = own && root.TryGetProperty("o", out var oo) && oo.GetBoolean();
+                var isRoad = own && root.TryGetProperty("r", out var rr) && rr.GetBoolean();
+                var isApis = own && root.TryGetProperty("k", out var kk) && kk.GetBoolean();
+                SetTabUrl(tab, isNt ? "about:newtab" : isHelp ? "about:help" : isSc ? "about:shortcuts" : isHist ? "about:history" : isImp ? "about:import" : isPw ? "about:passwords" : isFlows ? "about:flows" : isApis ? "about:apis" : isPers ? "about:personality" : isRoad ? "about:roadmap" : isOll ? "about:ollama" : WebUrlOrKeep(native ?? evalUrl, tab.LastUrl) ?? "");
                 tab.LastTitle = isNt ? "New Tab" : isHelp ? "How to use" : isSc ? "Keyboard shortcuts" : isHist ? "History" : isImp ? "Import browser data" : isPw ? "Passwords" : isFlows ? "Flows & activity" : isApis ? "Site APIs" : isPers ? "Personality" : isRoad ? "Planned features" : isOll ? "Ollama" : root.GetProperty("t").GetString();
                 // u and i come from the same document — always reassign so a
                 // cross-site navigation can never keep the old site's icon.
@@ -5142,7 +5451,7 @@ public sealed partial class BrowserController : IAsyncDisposable
             var src = _importScan?.FirstOrDefault(s => s.Id == pick.id);
             if (src is null || (!pick.hist && !pick.bm && !pick.ck && !pick.pw)) continue;
             int hist = -1, bm = -1, ck = -1, pw = -1;
-            string? err = null;
+            string? err = null, warnPw = null;
             try
             {
                 if (pick.hist)
@@ -5167,20 +5476,18 @@ public sealed partial class BrowserController : IAsyncDisposable
                     // Plaintext goes straight into the encrypted vault — never
                     // serialized to the page. Upsert dedupes by origin+user.
                     var logins = await Task.Run(() => BrowserImporter.ReadPasswords(src));
-                    pw = 0;
-                    if (_pw is null) { pw = -1; }
-                    else foreach (var l in logins)
-                    {
-                        var o = OriginOf(l.Origin);
-                        if (o is null) continue;
-                        _pw.Upsert(o, l.User, l.Pass);
-                        pw++;
-                    }
-                    Log($"password import {src.Name}: read {logins.Count}, merged {pw}");
+                    // One write for the whole batch; a login BrAIn already has for that site and user name is kept as it is.
+                    pw = _pw is null ? -1 : _pw.ImportMany(logins
+                        .Select(l => (Origin: OriginOf(l.Origin), l.User, l.Pass))
+                        .Where(l => l.Origin is not null)
+                        .Select(l => (l.Origin!, l.User, l.Pass)));
+                    if (_pw?.LastProblem is { } pwWhy) warnPw = pwWhy;
+                    Log($"password import {src.Name}: read {logins.Count}, added {pw}" + (warnPw is null ? "" : $" (in memory only: {warnPw})"));
                 }
             }
             catch (Exception ex) { err = ex.Message; }
             var warn = BrowserImporter.TakeWarnings(src); // why parts were skipped (Linux: locked keyring, unreadable file)
+            if (warnPw is not null) warn = (warn is null ? "" : warn + " · ") + "Passwords are kept until you quit, not saved to disk: " + warnPw;
             results.Add(new { id = src.Id, name = src.Name, hist, bm, ck, pw, err, warn });
         }
         var json = JsonSerializer.Serialize(new { b = 18, results });

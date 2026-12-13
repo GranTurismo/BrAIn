@@ -26,6 +26,10 @@ internal static partial class ObjC
     [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
     internal static partial IntPtr Send(IntPtr recv, IntPtr sel, IntPtr a, IntPtr b);
 
+    /// Three object args (-[WKWebsiteDataStore removeDataOfTypes:forDataRecords:completionHandler:]).
+    [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
+    internal static partial IntPtr Send(IntPtr recv, IntPtr sel, IntPtr a, IntPtr b, IntPtr c);
+
     /// Four object args (-[NSNotificationCenter addObserverForName:object:queue:usingBlock:]).
     [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
     internal static partial IntPtr Send(IntPtr recv, IntPtr sel, IntPtr a, IntPtr b, IntPtr c, IntPtr d);
@@ -170,6 +174,93 @@ internal static partial class ObjC
         if (nsString == IntPtr.Zero) return null;
         var p = Send(nsString, Sel("UTF8String"));
         return p == IntPtr.Zero ? null : Marshal.PtrToStringUTF8(p);
+    }
+
+    /// BOOL-returning send without arguments (isHTTPOnly, isSecure, isProxy ...): only the low byte is meaningful.
+    [LibraryImport(LibObjC, EntryPoint = "objc_msgSend")]
+    internal static partial byte SendBoolRet(IntPtr recv, IntPtr sel);
+
+    // ------------------------------------------------------------------ one-shot completion blocks
+
+    // Block literal ABI (64-bit): isa@0, flags@8, reserved@12, invoke@16, descriptor@24 — plus our context word @32.
+    private const int BlockIsGlobal = 1 << 28;
+    private static readonly Stack<IntPtr> _freeBlocks = new();
+    private static IntPtr _globalBlockIsa, _ctxBlockDesc;
+
+    /// <summary>A block literal for ONE native call, carrying <paramref name="ctx"/> at +32 for its callback (read it back with
+    /// <see cref="BlockContext"/>). Flagged global, so the runtime never copies or frees it (Block_copy hands back the same pointer);
+    /// once its callback has run it goes back to a free list with <see cref="RecycleBlock"/> — never freed, so a late _Block_release
+    /// on it still reads valid memory.</summary>
+    internal static unsafe IntPtr ContextBlock(void* invoke, IntPtr ctx)
+    {
+        IntPtr blk;
+        lock (_freeBlocks)
+        {
+            if (_globalBlockIsa == IntPtr.Zero)
+            {
+                _globalBlockIsa = NativeLibrary.GetExport(NativeLibrary.Load("/usr/lib/libSystem.B.dylib"), "_NSConcreteGlobalBlock");
+                _ctxBlockDesc = Marshal.AllocHGlobal(16);
+                Marshal.WriteInt64(_ctxBlockDesc, 0, 0);  // reserved
+                Marshal.WriteInt64(_ctxBlockDesc, 8, 40); // sizeof literal
+            }
+            blk = _freeBlocks.Count > 0 ? _freeBlocks.Pop() : Marshal.AllocHGlobal(40);
+        }
+        Marshal.WriteIntPtr(blk, 0, _globalBlockIsa);
+        Marshal.WriteInt32(blk, 8, BlockIsGlobal);
+        Marshal.WriteInt32(blk, 12, 0);
+        Marshal.WriteIntPtr(blk, 16, (IntPtr)invoke);
+        Marshal.WriteIntPtr(blk, 24, _ctxBlockDesc);
+        Marshal.WriteIntPtr(blk, 32, ctx);
+        return blk;
+    }
+
+    internal static IntPtr BlockContext(IntPtr block) => Marshal.ReadIntPtr(block, 32);
+
+    internal static void RecycleBlock(IntPtr block)
+    {
+        lock (_freeBlocks) _freeBlocks.Push(block);
+    }
+
+    private sealed class BlockCall
+    {
+        public readonly TaskCompletionSource<IntPtr> Tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public IntPtr[] Keep = [];
+    }
+
+    /// <summary>Main thread. Starts a native call that takes a completion block (<paramref name="start"/> is handed the block) and completes
+    /// with the block's object argument — retained, the caller releases it — or zero for a block without one (<paramref name="objectArg"/>
+    /// false). The <paramref name="keepAlive"/> objects (the store the call works on, ...) are retained until the block has run, so
+    /// closing a tab mid-call cannot free them under it. The block must be called exactly once, as completion handlers are.</summary>
+    internal static unsafe Task<IntPtr> CallWithBlock(bool objectArg, Action<IntPtr> start, params IntPtr[] keepAlive)
+    {
+        var st = new BlockCall { Keep = keepAlive.Where(k => k != IntPtr.Zero).ToArray() };
+        foreach (var k in st.Keep) Send(k, Sel("retain"));
+        var block = objectArg
+            ? ContextBlock((delegate* unmanaged[Cdecl]<IntPtr, IntPtr, void>)&ObjBlockDone, GCHandle.ToIntPtr(GCHandle.Alloc(st)))
+            : ContextBlock((delegate* unmanaged[Cdecl]<IntPtr, void>)&VoidBlockDone, GCHandle.ToIntPtr(GCHandle.Alloc(st)));
+        start(block);
+        return st.Tcs.Task;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+    private static void ObjBlockDone(IntPtr block, IntPtr obj) => BlockDone(block, obj);
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+    private static void VoidBlockDone(IntPtr block) => BlockDone(block, IntPtr.Zero);
+
+    private static void BlockDone(IntPtr block, IntPtr obj)
+    {
+        try
+        {
+            var h = GCHandle.FromIntPtr(BlockContext(block));
+            var st = (BlockCall)h.Target!;
+            h.Free();
+            RecycleBlock(block);
+            if (obj != IntPtr.Zero) Send(obj, Sel("retain"));
+            foreach (var k in st.Keep) Send(k, Sel("release"));
+            st.Tcs.TrySetResult(obj);
+        }
+        catch { /* never let an exception unwind into the caller's native frames */ }
     }
 }
 

@@ -25,6 +25,7 @@ HTML = {
 <div style="height:3000px;background:linear-gradient(#eef,#fcd)">tall</div></body>""",
     '/two.html': "<!doctype html><title>Page Two</title><body><h1>Second page</h1><script>document.title='Page Two'</script></body>",
     '/cookie': "<!doctype html><title>cookie</title><body>set</body>",
+    '/login': "<!doctype html><title>login</title><body><form onsubmit='return false'><input id=u name=user autocomplete=username><input id=p name=pass type=password autocomplete=current-password><button id=go>Sign in</button></form></body>",
     '/full': "<!doctype html><title>full</title><body style='margin:0;background:#222'><button id=fs onclick=\"document.documentElement.requestFullscreen()\">fs</button><div id=out></div><script>document.addEventListener('fullscreenchange',()=>{document.getElementById('out').textContent=document.fullscreenElement?'FULL':'NOT'})</script></body>",
     '/dark': "<!doctype html><title>dark</title><style>body{background:#fff;color:#000}@media (prefers-color-scheme:dark){body{background:#000;color:#fff}}</style><body><h1>scheme</h1><script>document.title=matchMedia('(prefers-color-scheme: dark)').matches?'DARK':'LIGHT'</script></body>",
     '/opener.html': """<!doctype html><title>Opener</title><body>

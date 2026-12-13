@@ -95,7 +95,7 @@ internal static class SitePermissions
 
     private static void Save()
     {
-        try { if (_path is not null) File.WriteAllText(_path, JsonSerializer.Serialize(_map)); }
+        try { if (_path is not null) BrowserController.WriteFileAtomic(_path, JsonSerializer.Serialize(_map)); }
         catch { /* disk full / locked — the decision still holds for this run */ }
     }
 }

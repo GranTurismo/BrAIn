@@ -188,6 +188,8 @@ public abstract class DriverBase : IBrowserDriver
     }
 
     // ---------------- cookies (document.cookie fallback) ----------------
+    // Only what page scripts can see: no HttpOnly cookies, no domain/path/expiry. WebKitDriver and CdpDriver override all of
+    // this with the engine's real cookie store; the fallback stays honest about what it could do.
 
     public virtual async Task<IReadOnlyList<CookieInfo>> GetCookiesAsync(CancellationToken ct)
     {
@@ -208,21 +210,66 @@ public abstract class DriverBase : IBrowserDriver
     public virtual async Task<bool> SetCookieAsync(CookieInfo cookie, CancellationToken ct)
     {
         await EnsureLibAsync(ct);
+        var exp = cookie.Expires is { } e ? Json(e) : "null";
         var el = await EvaluateAsync(
-            $"window.__brain.setCookie({Json(cookie.Name)},{Json(cookie.Value)},{Json(cookie.Path ?? "/")},{Json(cookie.Domain)})",
+            $"window.__brain.setCookie({Json(cookie.Name)},{Json(cookie.Value)},{Json(cookie.Path ?? "/")},{Json(cookie.Domain)},{exp},{(cookie.Secure ? "true" : "false")})",
             false, ct);
         return el?.ValueKind == JsonValueKind.True;
     }
 
+    /// <summary>name null = every cookie the page can see. True only when none of them is visible any more.</summary>
     public virtual async Task<bool> DeleteCookiesAsync(string? name, string? url, CancellationToken ct)
     {
         await EnsureLibAsync(ct);
-        var el = await EvaluateAsync($"window.__brain.deleteCookie({Json(name)})", false, ct);
+        string? path = null;
+        if (Uri.TryCreate(url, UriKind.Absolute, out var u)) path = u.AbsolutePath;
+        var el = await EvaluateAsync($"window.__brain.deleteCookie({Json(name)},{Json(path)})", false, ct);
         return el?.ValueKind == JsonValueKind.True;
     }
 
-    /// <summary>No origin-scoped wipe on this transport — CDP overrides it.</summary>
+    /// <summary>No origin-scoped wipe on this transport — CDP and WebKit override it.</summary>
     public virtual Task ClearSiteDataAsync(string origin, CancellationToken ct) => Task.CompletedTask;
+
+    // ---------------- cookie matching (RFC 6265), shared by the drivers that read a real cookie store ----------------
+    // Domains as the engines store them: a leading dot = set with Domain= (the host and its subdomains), none = host-only.
+
+    /// <summary>Would <paramref name="c"/> be sent with a request to <paramref name="url"/>? Domain, path and the Secure flag.</summary>
+    internal static bool CookieSentTo(CookieInfo c, Uri url) =>
+        CookieDomainMatches(c.Domain, url.IdnHost)
+        && CookiePathMatches(c.Path, url.AbsolutePath)
+        && (!c.Secure || url.Scheme == Uri.UriSchemeHttps);
+
+    /// <summary>Does a cookie stored under <paramref name="domain"/> go to <paramref name="host"/> (any path)?</summary>
+    internal static bool CookieDomainMatches(string? domain, string host)
+    {
+        if (string.IsNullOrEmpty(domain) || string.IsNullOrEmpty(host)) return false;
+        var d = domain.TrimStart('.');
+        if (host.Equals(d, StringComparison.OrdinalIgnoreCase)) return true;
+        return domain.StartsWith('.') && host.EndsWith("." + d, StringComparison.OrdinalIgnoreCase) && !IsIpHost(host);
+    }
+
+    internal static bool CookiePathMatches(string? cookiePath, string requestPath)
+    {
+        var cp = string.IsNullOrEmpty(cookiePath) ? "/" : cookiePath;
+        var rp = string.IsNullOrEmpty(requestPath) ? "/" : requestPath;
+        if (rp == cp) return true;
+        return rp.StartsWith(cp, StringComparison.Ordinal) && (cp.EndsWith('/') || rp[cp.Length] == '/');
+    }
+
+    /// <summary>The domain to store a new cookie for a page on <paramref name="host"/> under: none, or the host itself → host-only
+    /// (no dot); a parent of the host (example.com on www.example.com, or ".host") → a Domain= cookie (".example.com"). Null when it is
+    /// not the page's to set: another site, a bare top-level name, a parent of an IP address.</summary>
+    internal static string? CookieDomainFor(string? requested, string host)
+    {
+        var r = requested?.Trim() ?? "";
+        var d = r.TrimStart('.').ToLowerInvariant();
+        if (d.Length == 0) return host;
+        if (host.Equals(d, StringComparison.OrdinalIgnoreCase)) return r.StartsWith('.') && !IsIpHost(host) ? "." + d : host;
+        if (!host.EndsWith("." + d, StringComparison.OrdinalIgnoreCase) || !d.Contains('.') || IsIpHost(host)) return null;
+        return "." + d;
+    }
+
+    private static bool IsIpHost(string host) => System.Net.IPAddress.TryParse(host.Trim('[', ']'), out _);
 
     /// <summary>-1 = no bulk cookie-store write on this transport
     /// (WebKitDriver overrides with WKHTTPCookieStore injection).</summary>

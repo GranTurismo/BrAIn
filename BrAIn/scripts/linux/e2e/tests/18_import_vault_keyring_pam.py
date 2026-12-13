@@ -6,7 +6,8 @@
 Fake Chrome / Chromium / Opera / Snap / Flatpak / Firefox profiles (lib/mkfix.py) are imported through about:import:
 v10 cookies (key "peanuts"), v11 cookies and passwords (key from the keyring item "Chrome Safe Storage"), a value that
 cannot be decrypted (skipped, reported). The imported cookies must reach a real HTTP request, the vault key must live in
-the keyring and not in a file, and revealing a saved password must need the right account password.
+the keyring and not in a file, and filling a saved password must need the right account password. (Agents may not read
+about:passwords, so the imported logins are checked through autofill on the fixture site's /login page.)
 """
 from mcp import *
 
@@ -54,25 +55,21 @@ check('the vault key is stored in the keyring (44 chars of base64)', len(look) =
 check('...and there is no key file', not os.path.exists(f'{home}/.local/share/BrAIn/pwkey.bin'))
 check('the vault file exists', os.path.exists(f'{home}/.local/share/BrAIn/passwords.dat'))
 
-# about:passwords: revealing needs the account password
-c.call('navigate', url='about:passwords')
-wait_js(c, "String(document.querySelectorAll('.row').length)", '2', 20)
-listing = c.js("[...document.querySelectorAll('.row')].map(r=>r.querySelector('.tt').textContent+' '+r.querySelector('.uu').textContent).join(' | ')")
-check('both imported logins are listed', 'example.com alice' in listing and 'example.org bob' in listing, listing)
-idx = c.js("[...document.querySelectorAll('.row')].findIndex(r=>r.querySelector('.uu').textContent==='bob')")
-c.js(f"document.querySelectorAll('.row')[{idx}].querySelector('.eye').click()")
-wid = wait_until(lambda: sh("xdotool search --name 'BrAIn Passwords' | head -1"), 10)
+# the login page offers both imported logins; filling one needs the account password
+c.call('navigate', url=SITE + '/login'); time.sleep(1.2)
+rows = pw_suggestions(c)
+check('both imported logins are offered on their site', sorted(rows.split(',')) == ['alice', 'bob'], rows)
+wid = wait_until(lambda: sh("xdotool search --name 'BrAIn Passwords' | head -1"), 10) if pw_pick(c, 'bob') else ''
 check('the account-password dialog appears', bool(wid))
 time.sleep(0.8)
 desk('18-pam-dialog')
-sh(f'xdotool windowfocus {wid}; sleep 0.3; xdotool type --delay 40 -- nope; xdotool key Return')
-time.sleep(5)       # a failed PAM attempt is slow on purpose
-shown = c.js(f"document.querySelectorAll('.row')[{idx}].querySelector('.pw').textContent")
-check('a wrong password reveals nothing', 'ünï' not in shown, shown)
-sh(f'xdotool windowfocus {wid}; sleep 0.3; xdotool type --delay 40 -- secret; xdotool key Return')
-pw = wait_js(c, f"document.querySelectorAll('.row')[{idx}].querySelector('.pw').textContent", 'ünï', 15)
-check('the right account password reveals the v11-encrypted password', pw == 'p@ss-v11 ünï', pw)
-desk('18-revealed')
+if wid:
+    sh(f'xdotool windowfocus {wid}; sleep 0.3; xdotool type --delay 40 -- nope; xdotool key Return')
+    time.sleep(5)       # a failed PAM attempt is slow on purpose
+    check('a wrong password fills nothing', pw_field_is(c, ''))
+    sh(f'xdotool windowfocus {wid}; sleep 0.3; xdotool type --delay 40 -- secret; xdotool key Return')
+    check('the right account password fills the v11-encrypted password', wait_until(lambda: pw_field_is(c, 'p@ss-v11 ünï'), 15))
+    desk('18-filled')
 c.close()
 
 noise = sh("grep -ciE 'CRITICAL|Gtk-WARNING|GLib-GObject-WARNING|libsecret-' /tmp/brain.err")

@@ -103,6 +103,7 @@ internal static partial class WkDownloads
         {
             var cls = ObjC.Send(cur, ObjC.Sel("class"));
             PatchNavClass(cls);
+            WkAuth.Install(cls); // HTTP authentication dialog (same delegate class, same re-assign below)
             // WKWebView snapshots respondsToSelector into its
             // _navigationDelegateMethods flags at setNavigationDelegate:
             // time — methods added to the class afterwards are invisible
@@ -113,6 +114,7 @@ internal static partial class WkDownloads
         {
             // No delegate at all — install a standalone one.
             var cls = NewNavClass();
+            WkAuth.Install(cls);
             var inst = ObjC.Send(ObjC.Send(cls, ObjC.Sel("alloc")), ObjC.Sel("init"));
             ObjC.Send(webview, ObjC.Sel("setNavigationDelegate:"), inst);
             ObjC.Send(inst, ObjC.Sel("retain")); // navigationDelegate is weak

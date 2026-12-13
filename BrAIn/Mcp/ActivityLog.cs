@@ -88,17 +88,27 @@ public sealed class ActivityLog
         if (_items.Count > Cap) _items.RemoveRange(0, _items.Count - Cap);
     }
 
-    public void Add(ActivityEntry e)
+    /// <param name="memoryOnly">The call acted on a private tab: like Ghost mode, it is shown live but never written to
+    /// calls.jsonl (a private tab's addresses, scripts and results must not outlive it on disk).</param>
+    public void Add(ActivityEntry e, bool memoryOnly = false, IReadOnlyCollection<string>? hide = null)
     {
+        // A normal-tab call whose answer mentions private tabs (their addresses or titles): blank those out for the record.
+        if (!memoryOnly && hide is { Count: > 0 } && e.Res is { Length: > 0 } res)
+        {
+            foreach (var h in hide.OrderByDescending(x => x.Length))
+                if (h.Length >= 4) res = res.Replace(h, "(private tab)", StringComparison.Ordinal);
+            e.Res = res;
+        }
         lock (_lock)
         {
             _items.Add(e);
-            if (Ghost) _ghostItems.Add(e);
+            var ephemeral = Ghost || memoryOnly;
+            if (ephemeral) _ghostItems.Add(e);
             var trimmed = false;
             while (_items.Count > Cap) { _ghostItems.Remove(_items[0]); _items.RemoveAt(0); trimmed = true; }
             try
             {
-                if (Ghost) { /* memory only */ }
+                if (ephemeral) { /* memory only */ }
                 else if (trimmed && ++_sinceRewrite >= RewriteEvery)
                 {
                     _sinceRewrite = 0;
@@ -152,6 +162,20 @@ public sealed class ActivityLog
     };
 
     /// <summary>Tools whose "element" argument should be resolved to a stable locator when logged.</summary>
+    /// <summary>Tools that neither read nor act on the shown page — the only ones an agent may use while BrAIn's own
+    /// password page is in the tab (it lists every saved login; a scripted click on its eye could reveal one).</summary>
+    internal static readonly HashSet<string> OffPageTools = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "browser_navigate", "browser_back", "browser_forward", "browser_tabs", "browser_new_tab", "browser_switch_tab",
+        "browser_close_tab", "browser_window_resize", "browser_window_state", "browser_activity", "browser_list_flows",
+        "browser_ask_human", "browser_bookmark", "browser_history", "browser_downloads", "browser_ghost",
+        "userscript_list", "userscript_templates", "userscript_get", "userscript_errors", "browser_api_list",
+    };
+
+    internal static bool IsPasswordPage(string? url)
+        => url is not null && (url == "about:passwords" || url.StartsWith("about:passwords#", StringComparison.Ordinal)
+                                || url.StartsWith("about:passwords?", StringComparison.Ordinal));
+
     internal static readonly HashSet<string> ElementTools = new(StringComparer.OrdinalIgnoreCase)
     {
         "browser_click", "browser_double_click", "browser_hover", "browser_type",
@@ -281,6 +305,20 @@ internal static class ActivityRecorder
             }
             catch { /* locator is best effort */ }
 
+            // BrAIn's password page is off limits to agents: nothing on it may be read, clicked or scripted.
+            var pwTab = ResolveTab(browser, args);
+            if (ActivityLog.IsPasswordPage(pwTab?.LastUrl) && !ActivityLog.OffPageTools.Contains(tool))
+            {
+                const string pmsg = "BLOCKED: BrAIn's saved-passwords page is open in this tab, and agents can't read or use it. Navigate the tab elsewhere or use another tab.";
+                log.Add(new ActivityEntry
+                {
+                    Id = Guid.NewGuid().ToString("N")[..8],
+                    T = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    Tool = tool, Ok = false, Url = pwTab?.LastUrl, Res = pmsg,
+                }, pwTab?.IsPrivate == true);
+                return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = pmsg }] };
+            }
+            var typedText = (tool is "browser_type" or "browser_type_text") && args["text"] is JsonValue tv && tv.TryGetValue<string>(out var tvs) ? tvs : null;
             if (loc is { Sensitive: true } && tool == "browser_type" && args.ContainsKey("text"))
             { args["text"] = ActivityLog.MaskText; masked = true; }
             if (tool == "browser_cookies" && args.ContainsKey("value"))
@@ -300,7 +338,7 @@ internal static class ActivityRecorder
                     Id = Guid.NewGuid().ToString("N")[..8],
                     T = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                     Tool = tool, Ok = false, Res = Handoff.BusyText,
-                });
+                }, ResolveTab(browser, args)?.IsPrivate == true);
                 return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = Handoff.BusyText }] };
             }
             if (!ActivityLog.ReadOnlyTools.Contains(tool) && browser.Belt.HasPending)
@@ -310,7 +348,7 @@ internal static class ActivityRecorder
                     Id = Guid.NewGuid().ToString("N")[..8],
                     T = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                     Tool = tool, Ok = false, Res = Seatbelt.BusyText,
-                });
+                }, ResolveTab(browser, args)?.IsPrivate == true);
                 return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = Seatbelt.BusyText }] };
             }
             if (!browser.FullControl && browser.Belt.Gates(tool, args))
@@ -326,7 +364,7 @@ internal static class ActivityRecorder
                         Id = Guid.NewGuid().ToString("N")[..8],
                         T = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                         Tool = tool, Args = args, Loc = loc, Ok = false, Url = gtab?.LastUrl, Res = denied,
-                    });
+                    }, ResolveTab(browser, args)?.IsPrivate == true);
                     return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = denied }] };
                 }
             }
@@ -342,7 +380,7 @@ internal static class ActivityRecorder
                     Id = Guid.NewGuid().ToString("N")[..8],
                     T = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                     Tool = tool, Args = args, Ok = false, Res = hard,
-                });
+                }, ResolveTab(browser, args)?.IsPrivate == true);
                 return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = hard }] };
             }
             if (!browser.FullControl && !browser.Belt.Strict && tool.Equals("browser_upload", StringComparison.OrdinalIgnoreCase))
@@ -359,7 +397,7 @@ internal static class ActivityRecorder
                         Id = Guid.NewGuid().ToString("N")[..8],
                         T = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                         Tool = tool, Args = args, Ok = false, Url = utab?.LastUrl, Res = udenied,
-                    });
+                    }, ResolveTab(browser, args)?.IsPrivate == true);
                     return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = udenied }] };
                 }
             }
@@ -376,11 +414,16 @@ internal static class ActivityRecorder
                         Id = Guid.NewGuid().ToString("N")[..8],
                         T = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                         Tool = tool, Args = args, Ok = false, Url = stab?.LastUrl, Res = sdenied,
-                    });
+                    }, ResolveTab(browser, args)?.IsPrivate == true);
                     return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = sdenied }] };
                 }
             }
 
+            // Private tabs leave nothing in calls.jsonl: a call that starts or ends on one stays in memory, and a call on a
+            // normal tab whose answer names a private tab (browser_tabs) has those addresses and titles blanked out.
+            var privSeen = browser.Tabs.All.Where(t => t.IsPrivate)
+                .SelectMany(t => new[] { t.LastUrl, t.LastTitle }).Where(x => !string.IsNullOrEmpty(x)).Select(x => x!).ToHashSet();
+            var touchedPrivate = browser.Tabs.Active?.IsPrivate == true || ResolveTab(browser, args)?.IsPrivate == true;
             var url = browser.Tabs.Active?.LastUrl;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             CallToolResult? result = null;
@@ -417,10 +460,13 @@ internal static class ActivityRecorder
                     Ms = (int)sw.ElapsedMilliseconds,
                     Url = url,
                     Res = tool == "browser_cookies" ? "(cookie data not logged)"
-                        : tool == "browser_clipboard" ? "(clipboard data not logged)" : text,
+                        : tool == "browser_clipboard" ? "(clipboard data not logged)"
+                        // the tool's answer echoes what it typed (brain.js fill returns the field's value): mask it there too
+                        : masked && !string.IsNullOrEmpty(typedText) ? text.Replace(typedText, ActivityLog.MaskText, StringComparison.Ordinal)
+                        : text,
                     Masked = masked,
                     Flow = tool.StartsWith("flow_", StringComparison.Ordinal) || tool == "browser_run_flow",
-                });
+                }, touchedPrivate || browser.Tabs.Active?.IsPrivate == true || ResolveTab(browser, args)?.IsPrivate == true, privSeen);
                 // Rewind (when the user enabled it): tag a snapshot with what the agent just did.
                 try { browser.RewindAfterTool(tool, ResolveTab(browser, args)); } catch { }
             }

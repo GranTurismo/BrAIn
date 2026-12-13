@@ -2,6 +2,58 @@
 
 All notable changes to BrAIn. Releases and installers: https://github.com/GranTurismo/BrAIn/releases
 
+## 1.13.1 — 2026-12-13
+
+**Scope:** **every platform**. Fixes from a test of saved passwords, cookies and sessions. **Windows** gets the biggest
+changes: sign-ins survive restarts, the password unlock really checks your Windows sign-in, and no web page can pass
+itself off as BrAIn's Passwords page. Windows was not run for these; they are compile-checked only.
+
+### Fixed
+- **Windows: no longer signed out of every site after a restart, update or crash.** Site data lived in a folder per run
+  that the next launch deleted. BrAIn now keeps one saved profile (`%LOCALAPPDATA%\BrAIn\webview-data`) and brings the
+  last session's sign-ins over on the first start after the update. A second BrAIn running at the same time gets a
+  temporary profile.
+- **Windows: the password unlock prompt checks what you type.** Any text used to unlock the vault. It now signs the typed
+  password or PIN in with Windows, checks that it is your account, and wipes it from memory afterwards.
+- **No web page can pose as BrAIn's own pages.** A site could set a marker and be treated as the Passwords page, which
+  on Windows let it list saved logins and ask to reveal them. BrAIn's pages now carry a secret only BrAIn writes, and
+  the address of a tab always comes from the browser engine, never from the page.
+- **Saved passwords:**
+  - The "Save password?" card no longer carries the password into the page. After a sign-in that moves you to another
+    site, that site sees only a masked user name.
+  - A site can't offer to save a login for another site.
+  - A vault BrAIn can't open (locked or refused keychain/keyring) is never written over. Logins saved meanwhile are kept
+    until you quit and written as soon as the key is available, and the card says so instead of pretending.
+  - A vault whose key is gone is kept aside as `passwords.dat.unreadable-…` (only when you save something new), never
+    deleted.
+  - macOS: BrAIn never replaces the shared Keychain key, which could make another profile's passwords unreadable.
+  - Two BrAIn processes on one profile no longer erase each other's saved logins.
+  - `passwords.dat` is readable by you only (macOS, Linux).
+  - Importing passwords keeps the ones BrAIn already has and writes the vault once.
+- **Private tabs:** links, pop-ups and duplicates opened from a private tab stay private. Where a tab can't be kept
+  private (Windows on an old WebView2 runtime, or a single-view mode), BrAIn refuses to open one instead of opening a
+  normal tab and calling it private.
+- **Sessions:** "Restore last session" is no longer wiped a second after launch, and the last page you opened before
+  quitting is saved.
+- **Store files** (history, bookmarks, settings, session, site permissions) are written in one step, so a crash can't
+  leave half a file, and one damaged file no longer blanks the others (it is kept aside as `….corrupt-…`).
+- **AI agents and privacy:**
+  - A password an agent types is masked in the tool's answer and in the activity log.
+  - Agents can't read or click BrAIn's Passwords page.
+  - Nothing an agent does in a private tab is written to the activity log.
+  - An agent that disconnects while an approval card is open no longer keeps BrAIn running for 90 seconds.
+- **`browser_cookies`** now works on the engine's real cookie store: HttpOnly cookies and cookies with a path are listed
+  (values hidden) and really deleted, and `clear` clears only that site. On Windows it no longer wipes every site's
+  cookies, and a private tab uses its own cookies.
+- **macOS: sites that ask for a user name and password** (HTTP Basic/Digest sign-in) now show a sign-in dialog instead of
+  an error page. Linux no longer shows that dialog for certificate checks.
+- **Cookie import** keeps HttpOnly and SameSite, and always goes into your normal profile, even when started from a
+  private tab.
+
+### Changed
+- Linux: the README now points MCP clients at `brain mcp`, which attaches to your open BrAIn window instead of starting a
+  second BrAIn on the same profile.
+
 ## 1.13.0 — 2026-12-13
 
 **Scope:** **every platform** (macOS, Windows, Linux) gets the new look: toolbar, command palette, new tab page and agent

@@ -228,7 +228,8 @@ public static partial class BrowserImporter
         var list = new List<ImportedCookie>();
         var db = LinuxCookiesDb(src.Dir);
         if (db is null) return list;
-        var rows = SqliteJson(db,
+        var rows = SqliteJsonFallback(db,
+            "select host_key,name,value,hex(encrypted_value) as ev,expires_utc as t,is_secure,is_httponly,path,samesite from cookies",
             "select host_key,name,value,hex(encrypted_value) as ev,expires_utc as t,is_secure,is_httponly,path from cookies");
         if (rows.ValueKind != JsonValueKind.Array) return list;
 
@@ -264,7 +265,8 @@ public static partial class BrowserImporter
                     el.TryGetProperty("path", out var p) ? p.GetString() ?? "/" : "/",
                     exp > 0 ? exp / 1_000_000.0 - 11644473600.0 : null, // µs→s, 1601→1970
                     el.TryGetProperty("is_secure", out var s) && s.GetInt32() == 1,
-                    el.TryGetProperty("is_httponly", out var h) && h.GetInt32() == 1));
+                    el.TryGetProperty("is_httponly", out var h) && h.GetInt32() == 1,
+                    ChromiumSameSite(el)));
             }
             catch { unreadable++; }
         }

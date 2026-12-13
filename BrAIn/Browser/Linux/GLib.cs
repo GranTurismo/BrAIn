@@ -63,6 +63,7 @@ internal static unsafe partial class GLib
     [LibraryImport(LibGLib)] internal static partial int g_source_remove(uint id);
     [LibraryImport(LibGLib)] internal static partial uint g_list_length(IntPtr list);
     [LibraryImport(LibGLib)] internal static partial void g_list_free(IntPtr list);
+    [LibraryImport(LibGLib)] internal static partial IntPtr g_list_prepend(IntPtr list, IntPtr data);
     [LibraryImport(LibGLib)] internal static partial IntPtr g_hash_table_new(IntPtr hashFunc, IntPtr equalFunc);
     [LibraryImport(LibGLib)] internal static partial int g_hash_table_insert(IntPtr table, IntPtr key, IntPtr value);
     [LibraryImport(LibGLib)] internal static partial void g_hash_table_destroy(IntPtr table);

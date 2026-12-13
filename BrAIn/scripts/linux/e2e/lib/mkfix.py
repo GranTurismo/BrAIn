@@ -103,8 +103,9 @@ db.commit(); db.close()
 make_history(f'{d}/History', [('https://example.com/a', 'Example A', 5), ('https://example.org/b', 'Example B', 2), ('chrome://settings', 'skip me', 1)])
 make_bookmarks(f'{d}/Bookmarks', [('Example', 'https://example.com/'), ('Org', 'https://example.org/x')])
 make_logins(f'{d}/Login Data', [
-    ('https://example.com/login', 'alice', enc(b'v10', PEANUTS, 'p@ss-v10'.encode()), 0),
-    ('https://example.org/signin', 'bob', enc(b'v11', K_CHROME, 'p@ss-v11 ünï'.encode()), 0),
+    # both on the fixture site (lib/fixtures.py /login): the tests check them through autofill there
+    ('http://127.0.0.1:8765/login', 'alice', enc(b'v10', PEANUTS, 'p@ss-v10'.encode()), 0),
+    ('http://127.0.0.1:8765/login', 'bob', enc(b'v11', K_CHROME, 'p@ss-v11 ünï'.encode()), 0),
     ('https://never.example/', 'carol', b'', 1),             # "never save" marker, no password
     ('https://blocked.example/', 'dave', enc(b'v10', PEANUTS, b'x'), 1),   # blacklisted
 ])
