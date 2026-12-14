@@ -525,6 +525,102 @@ function Scrubber(track, fill, thumb, ticksEl, onChange) {
   renderT();
 })();
 
+/* ------------------------------------------------------------------ Connect your AI: one click on the new tab pill connects every AI app (simulation of newtab.html + AiConnect) */
+(function connectDemo() {
+  const stage = $('#cxStage'); if (!stage) return;
+  const ICON = {
+    win: '<svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2.2"/><path d="M2 6.2h12"/></svg>',
+    cli: '<svg viewBox="0 0 16 16"><path d="M3 5l3 3-3 3M8.5 11.5h4.5"/></svg>',
+    ed: '<svg viewBox="0 0 16 16"><path d="M6 4 2.5 8 6 12M10 4l3.5 4L10 12"/></svg>',
+  };
+  // the apps in AiConnect's order, as the pill and the Choose list name them
+  const APPS = [['Claude Desktop', 'win', 'desktop app', 24], ['Claude Code', 'cli', 'command line', 14], ['Codex', 'cli', '+ ChatGPT app', 160],
+    ['Gemini CLI', 'cli', 'command line', 215], ['Cursor', 'ed', 'editor', 250], ['GitHub Copilot', 'ed', 'VS Code + CLI', 285], ['Devin Desktop', 'ed', 'editor', 190]];
+  const OFF = 'Let <b>Claude Desktop</b>, <b>Claude Code</b> and 5 more use this browser';
+  const ON = 'Connected to <b>Claude Desktop</b>, <b>Claude Code</b> and 5 more &middot; reopen <b>Claude Desktop</b>, <b>Codex</b> and 3 more to start';
+  const apps = $('#cxApps'), wires = $('#cxWires'), pill = $('#cxPill'), txt = $('#cxTxt'), btn = $('#cxBtn'), choose = $('#cxChoose'), cur = $('#cxCur'), count = $('#cxCount');
+  apps.innerHTML = APPS.map(([n, k, t, h]) => `<div class="cx-app" style="--c:${h}"><span class="ic">${ICON[k]}</span><span class="nm"><b>${n}</b><small><span>${t}</span><span>Connected</span></small></span><i class="ck"></i></div>`).join('');
+  const chips = $$('.cx-app', apps);
+  let pairs = [], run = 0, seen = false, visible = false, waiting = false;
+
+  // one wire per app, from the Connect button up to the app's tile
+  function layout() {
+    const s = stage.getBoundingClientRect(), b = btn.getBoundingClientRect(), p = pill.getBoundingClientRect();
+    if (!s.width) return;
+    const ref = btn.hidden ? p : b, bx = ref.left + ref.width / 2 - s.left, by = ref.top - s.top + 2;
+    wires.setAttribute('viewBox', `0 0 ${s.width} ${s.height}`);
+    let html = `<defs><linearGradient id="cxg" gradientUnits="userSpaceOnUse" x1="0" y1="${by}" x2="0" y2="16"><stop offset="0" stop-color="#ffb36b"/><stop offset=".5" stop-color="#ff7a9c"/><stop offset="1" stop-color="#6fe0c6"/></linearGradient></defs>`;
+    chips.forEach(c => {
+      const r = c.getBoundingClientRect(), cx = r.left + r.width / 2 - s.left, cy = r.bottom - s.top - 1, dy = by - cy;
+      const d = `M${bx.toFixed(1)} ${by.toFixed(1)}C${bx.toFixed(1)} ${(by - dy * .5).toFixed(1)} ${cx.toFixed(1)} ${(cy + dy * .5).toFixed(1)} ${cx.toFixed(1)} ${cy.toFixed(1)}`;
+      html += `<path class="w" d="${d}"/><path class="p" d="${d}"/>`;
+    });
+    wires.innerHTML = html;
+    const ps = $$('path', wires), live = stage.classList.contains('live');
+    pairs = chips.map((c, i) => {
+      const w = ps[i * 2], p = ps[i * 2 + 1], L = w.getTotalLength();
+      w.style.transition = 'none'; w.style.strokeDasharray = L; w.style.strokeDashoffset = c.classList.contains('on') ? 0 : L; void w.getBoundingClientRect(); w.style.transition = '';
+      p.style.strokeDasharray = `12 ${L + 40}`; p.style.strokeDashoffset = 12; p.style.setProperty('--L', L + 'px'); p.style.setProperty('--dl', (i * .41).toFixed(2) + 's');
+      p.classList.toggle('live', live);
+      return { w, p, L };
+    });
+  }
+  const tally = () => { count.textContent = `${chips.filter(c => c.classList.contains('on')).length} of ${chips.length} connected`; };
+  const setChip = (i, on) => chips[i].classList.toggle('on', on);   // both labels sit in one grid cell, so a tile never changes width
+  function reset() {
+    stage.classList.remove('busy', 'live');
+    chips.forEach((_, i) => setChip(i, false));
+    pill.className = 'cx-pill off'; txt.innerHTML = OFF; btn.hidden = false; btn.className = ''; btn.textContent = 'Connect your AI'; choose.textContent = 'Choose';
+    cur.style.transition = 'none'; cur.style.opacity = 0;
+    tally(); layout();
+  }
+  function finish() {
+    chips.forEach((_, i) => setChip(i, true));
+    pill.className = 'cx-pill done'; txt.innerHTML = ON; btn.hidden = true; choose.textContent = 'Manage';
+    stage.classList.remove('busy'); stage.classList.add('live');
+    tally(); layout();
+  }
+  function click(x, y) {
+    const r = document.createElement('i'); r.className = 'cx-click'; r.style.left = x + 'px'; r.style.top = y + 'px'; stage.appendChild(r); setTimeout(() => r.remove(), 800);
+    const u = $('#connect .uline'); if (u) { u.classList.remove('hit'); void u.offsetWidth; u.classList.add('hit'); }
+  }
+  async function play() {
+    const my = ++run; waiting = false; reset();
+    if (reduce) { finish(); return; }
+    await sleep(700); if (my !== run) return;
+    // the pointer glides in and presses Connect your AI
+    const s = stage.getBoundingClientRect(), b = btn.getBoundingClientRect();
+    const x = b.left - s.left + b.width * .58, y = b.top - s.top + b.height * .55;
+    cur.style.transform = `translate(${(s.width * .86).toFixed(0)}px, ${(s.height + 26).toFixed(0)}px)`; void cur.offsetWidth;
+    cur.style.transition = ''; cur.style.opacity = 1; cur.style.transform = `translate(${x.toFixed(0)}px, ${y.toFixed(0)}px)`;
+    await sleep(1050); if (my !== run) return;
+    btn.classList.add('hover'); await sleep(280); if (my !== run) return;
+    btn.classList.add('press'); click(x, y);
+    await sleep(170); if (my !== run) return;
+    btn.classList.remove('press'); btn.classList.add('busy'); btn.textContent = 'Connecting…'; stage.classList.add('busy');
+    await sleep(200); cur.style.opacity = 0;
+    // a spark runs up each wire, and the app lights up when it arrives
+    for (let i = 0; i < pairs.length; i++) {
+      if (my !== run) return;
+      const q = pairs[i];
+      q.w.style.strokeDashoffset = 0;
+      q.p.animate([{ strokeDashoffset: 12, opacity: 1 }, { strokeDashoffset: -q.L, opacity: 1 }], { duration: 560, easing: 'cubic-bezier(.5,0,.6,1)' });
+      setTimeout(() => { if (my === run) { setChip(i, true); tally(); } }, 540);
+      await sleep(250);
+    }
+    await sleep(800); if (my !== run) return;
+    finish();
+    await sleep(7000); if (my !== run) return;
+    if (visible) play(); else waiting = true;   // loop only while it is on screen
+  }
+  $('#cxReplay').addEventListener('click', play);
+  const io = new IntersectionObserver(es => { visible = es[0].isIntersecting; if (visible && (!seen || waiting)) { seen = true; play(); } }, { threshold: .35 });
+  io.observe(stage);
+  new ResizeObserver(() => layout()).observe(stage);
+  if (document.fonts) document.fonts.ready.then(layout);
+  reset();
+})();
+
 /* ------------------------------------------------------------------ connect snippets */
 (function connect() {
   const code = $('#cfgCode'); if (!code) return;

@@ -27,7 +27,7 @@
 <meta name="twitter:image:alt" content="BrAIn — a desktop browser with a built-in AI agent, Rewind page time-travel and a human kill switch.">
 <link rel="icon" type="image/png" href="assets/favicon.png?v=2">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=2">
-<link rel="stylesheet" href="assets/style.css?v=7">
+<link rel="stylesheet" href="assets/style.css?v=8">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -429,10 +429,33 @@
   <div class="wrap split">
     <div class="txt">
       <span class="eyebrow rv">Connect your AI</span>
-      <h2 class="rv">One click.<br><span class="grad">Or a few lines.</span></h2>
-      <p class="lead rv">Open a new tab and click <b style="color:var(--ink)">Connect your AI</b>. BrAIn adds itself to every AI app it finds: Claude Desktop, Claude Code, Codex and the ChatGPT app, Gemini CLI, Cursor, GitHub Copilot and Devin. <b style="color:var(--ink)">Choose</b> switches each one on or off. Your own settings are never replaced.</p>
+      <h2 class="rv">Your AI, connected in <span class="uline">one click<svg viewBox="0 0 300 26" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="ulg" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#ffb36b"/><stop offset="1" stop-color="#ff7a9c"/></linearGradient></defs><path pathLength="100" d="M5 17 C 70 6, 140 5, 190 11 S 268 21, 295 9"/></svg></span>.</h2>
+      <p class="lead rv">Open a new tab and press <b style="color:var(--ink)">Connect your AI</b>. BrAIn finds the AI apps on your computer and adds itself to every one of them: no config files, no paths to copy.</p>
       <ul class="rv">
-        <li><span><b>Any other MCP client:</b> BrAIn speaks MCP over stdio. On macOS and Linux, <code>BrAIn mcp</code> drives the window you already have open (and starts BrAIn when it isn't running).</span></li>
+        <li><span><b>Every app it finds, at once.</b> Claude Desktop, Claude Code, Codex and the ChatGPT app, Gemini CLI, Cursor, GitHub Copilot and Devin.</span></li>
+        <li><span><b>Choose which ones.</b> <i>Choose</i> lists the apps with a switch each, and an app you switch off stays off.</span></li>
+        <li><span><b>Your setup stays yours.</b> A <code>brain</code> server you set up yourself is never replaced, and each settings file keeps a backup.</span></li>
+        <li><span><b>Only you can press it.</b> It lives on BrAIn's own new tab page; no website can trigger it.</span></li>
+      </ul>
+      <p class="note rv">The animation replays what the pill at the bottom of every new tab does.</p>
+    </div>
+    <div class="card demo cx rv" style="--d:.1s">
+      <div class="dh"><span class="dots"><i></i><i></i><i></i></span><span>New tab</span><span class="sp"></span><span id="cxCount">0 of 7 connected</span><button class="btn sm" id="cxReplay" title="Play again" aria-label="Play again">↻</button></div>
+      <div class="cx-stage" id="cxStage" aria-label="Animation: one click on Connect your AI connects seven AI apps to BrAIn" role="img">
+        <svg class="cx-wires" id="cxWires" aria-hidden="true"></svg>
+        <div class="cx-apps" id="cxApps"></div>
+        <div class="cx-ntp" id="cxNtp" aria-hidden="true"><div class="cx-mark">BrAIn</div><div class="cx-search"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.6"/><path d="M10.4 10.4 14 14"/></svg>Search or type a URL</div></div>
+        <div class="cx-pill off" id="cxPill" aria-hidden="true"><i></i><span id="cxTxt"></span><a id="cxChoose">Choose</a><button id="cxBtn" tabindex="-1">Connect your AI</button></div>
+        <div class="cx-cursor" id="cxCur" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 2.5l13.5 10.2-6.2.9 3.6 6.9-2.6 1.3-3.6-7-4.7 4.2z" fill="#fff" stroke="#1a1310" stroke-width="1.3" stroke-linejoin="round"/></svg></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap split cx-manual">
+    <div class="txt">
+      <h3 class="rv">Any other MCP client? <span class="grad">Two lines of config.</span></h3>
+      <ul class="rv">
+        <li><span><b>Over stdio:</b> on macOS and Linux, <code>BrAIn mcp</code> drives the window you already have open (and starts BrAIn when it isn't running).</span></li>
         <li><span><b>Typical loop:</b> <code>browser_navigate</code> → <code>browser_snapshot</code> → <code>browser_click</code> / <code>browser_type</code> → <code>browser_state</code> to verify.</span></li>
         <li><span><b>Elements by ref or intent:</b> <code>e5</code>, <code>css:#id</code>, <code>text:Sign in</code>, <code>role:button:Submit</code>, <code>xpath:…</code></span></li>
         <li><span><b>Another profile:</b> <code>"args": ["--profile", "Work", "mcp"]</code>.</span></li>
@@ -520,6 +543,6 @@
   </div>
 </footer>
 <div id="toast" role="status"></div>
-<script src="assets/app.js?v=8"></script>
+<script src="assets/app.js?v=9"></script>
 </body>
 </html>
