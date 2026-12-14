@@ -26,6 +26,7 @@ internal static class MessageTrust
         "flowapprove", "flowdel", "flowdraft", "flowget", "flowreject", "flowrun", "flowsave",
         "histclear", "histdel", "histget",
         "importgo", "importscan",
+        "aiget", "aiadd", "aiset",
         "keyset", "keyreset",
         "olclear", "olget", "olsend", "olset", "olstop",
         "pwdel", "pwget", "pwreveal",

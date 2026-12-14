@@ -2,6 +2,29 @@
 
 All notable changes to BrAIn. Releases and installers: https://github.com/GranTurismo/BrAIn/releases
 
+## 1.14.0 — 2026-12-14
+
+**Scope:** **every platform** (macOS, Windows, Linux).
+
+### Added
+- **Connect your AI in one click.** The pill at the bottom of a new tab now offers **Connect your AI** when an AI app on
+  your computer doesn't know BrAIn yet. One click adds BrAIn to every app it finds:
+  - Claude Desktop and Claude Code.
+  - Codex, which the ChatGPT desktop app shares.
+  - Gemini CLI.
+  - Cursor.
+  - GitHub Copilot in VS Code and Copilot CLI.
+  - Devin Desktop (formerly Windsurf) and older Windsurf installs.
+- **Choose** next to the button lists the apps found, with a switch for each. BrAIn remembers an app you switch off and
+  doesn't offer it again.
+- On macOS and Linux the entry runs `BrAIn mcp`, which works in the BrAIn window you already have open.
+- Reopen the desktop apps once to start using it. New command-line sessions have it at once.
+- Your setup is kept safe:
+  - A `brain` server you set up yourself is never replaced or removed.
+  - A settings file BrAIn can't safely edit is left alone, and the pill says so.
+  - Each file except `~/.claude.json` keeps a one-time backup.
+  - Only BrAIn's own new tab page can do this, never a website.
+
 ## 1.13.1 — 2026-12-13
 
 **Scope:** **every platform**. Fixes from a test of saved passwords, cookies and sessions. **Windows** gets the biggest

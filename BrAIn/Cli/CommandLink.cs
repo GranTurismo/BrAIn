@@ -102,7 +102,7 @@ internal static partial class CommandLink
     }
 
     /// <summary>The PATH the user's login shell sets up (a Finder-started app only gets launchd's short default).</summary>
-    private static string[] LoginPath()
+    internal static string[] LoginPath()
     {
         try
         {

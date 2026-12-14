@@ -419,6 +419,7 @@ public sealed partial class BrowserController : IAsyncDisposable
         if (!_webviewStable) Directory.CreateDirectory(_userDataDir);
         _pw = new PasswordStore(_storeDir);
         SitePermissions.Init(_storeDir);
+        AiConnect.Init(_storeDir);
         Activity = new BrAIn.Mcp.ActivityLog(_storeDir);
         _favicons = new FaviconCache(_storeDir);
         _favicons.Changed += () => { try { PushChromeStateAll(); } catch { } };
@@ -3038,6 +3039,7 @@ public sealed partial class BrowserController : IAsyncDisposable
                         case "histdel": if (arg.Length > 0) { DeleteHistory(arg); PushHistory(tab); } break;
                         case "histclear": ClearHistory(); PushHistory(tab); break;
                         case "importscan": await ImportScanAsync(tab); break;
+                        case "aiget" or "aiadd" or "aiset": _ = PushAiAsync(tab, verb, arg); break;
                         case "importgo": await ImportRunAsync(tab, arg); break;
                         case "dtunclose":
                             {
@@ -5418,6 +5420,45 @@ public sealed partial class BrowserController : IAsyncDisposable
     /// the detected sources with per-store counts so the page can render
     /// pickers. Runs off-thread: SQLite copies + a possible Keychain prompt
     /// mustn't stall the message loop.</summary>
+    /// <summary>"Connect your AI" on the new tab page (see <see cref="AiConnect"/>): b:103 {done, err, cl:[{id, name, also, after, reopen,
+    /// found, on, theirs, msg, added, skip}]}. done = the answer to a click (aiadd: every app found; aiset:&lt;id&gt;:1|0: one app on or off).
+    /// Only BrAIn's own pages get it (it is not in PageFeed's list).</summary>
+    private async Task PushAiAsync(BrowserTab tab, string verb, string arg)
+    {
+        List<AiConnect.AppState> cl;
+        string? err;
+        try
+        {
+            if (verb == "aiadd") (cl, err) = await Task.Run(() => AiConnect.ConnectAsync());
+            else if (verb == "aiset" && arg.Split(':') is [var id, var on] && id.Length > 0)
+                (cl, err) = await Task.Run(() => on == "1" ? AiConnect.ConnectAsync(id) : AiConnect.DisconnectAsync(id));
+            else
+            {
+                cl = await Task.Run(AiConnect.Status);
+                AiConnect.Launch(out err);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log("ai connect: " + ex.Message);
+            cl = new();
+            err = "Something went wrong: " + ex.Message;
+        }
+        var json = JsonSerializer.Serialize(new
+        {
+            b = 103,
+            done = verb != "aiget",
+            err,
+            cl = cl.Select(c => new
+            {
+                id = c.Id, name = c.Name, also = c.Also, after = c.After, reopen = c.Reopen,
+                found = c.Found, on = c.On, theirs = c.Theirs, msg = c.Msg, added = c.Added, skip = c.Skip,
+            }).ToArray(),
+        });
+        try { InvokeOnUi(() => { if (!tab.IsClosed) SendUi(tab, json); }); }
+        catch { /* window mid-close */ }
+    }
+
     private async Task ImportScanAsync(BrowserTab tab)
     {
         List<BrowserSource> sources;

@@ -220,7 +220,31 @@ drives the same browser you see in `brain view`, and when it hits a CAPTCHA or a
 
 ## Using it as an MCP server
 
-The process speaks MCP over **stdio**. Point your client at the executable —
+**One click:** open a new tab and click **Connect your AI** at the bottom. BrAIn adds itself to every AI app it finds on
+your computer. **Choose** next to the button lists them with a switch for each, and BrAIn remembers an app you switch off.
+
+| App | Where BrAIn adds itself |
+|---|---|
+| Claude Desktop | `claude_desktop_config.json` |
+| Claude Code | `claude mcp add --scope user brain` (`~/.claude.json` when the `claude` command can't be found) |
+| Codex, and the ChatGPT desktop app | `~/.codex/config.toml` (`[mcp_servers.brain]`) |
+| Gemini CLI | `~/.gemini/settings.json` (`gemini mcp add -s user` when the file has comments) |
+| Cursor (and Grok Build) | `~/.cursor/mcp.json` |
+| GitHub Copilot (VS Code and Copilot CLI) | `~/.copilot/mcp-config.json` |
+| Devin Desktop (formerly Windsurf) | `~/.config/devin/mcp_config.json` (`%APPDATA%\devin` on Windows) |
+| Windsurf | `~/.codeium/windsurf/mcp_config.json` |
+
+On macOS and Linux the entry runs `BrAIn mcp`, which attaches to the BrAIn window you have open (and starts BrAIn when it
+isn't running). Some rules hold for every app:
+- A `brain` server you set up yourself is never replaced or removed. Switching an app off removes only the entry that runs
+  this BrAIn.
+- A settings file that isn't plain JSON is left alone, and so is a `config.toml` that lists its servers in another layout.
+  The app's own command makes the change instead when it can.
+- Each file except `~/.claude.json` keeps a one-time backup (`<file>.before-brain`).
+
+Reopen the desktop apps afterwards. New command-line sessions have BrAIn at once.
+
+For other clients, or to set it up by hand: the process speaks MCP over **stdio**. Point your client at the executable —
 it opens a browser window and serves tools until the client disconnects
 (closing stdin closes the browser and exits the process).
 

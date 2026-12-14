@@ -5353,6 +5353,7 @@
         var q = sh.getElementById('ntpq');
         if (on) {
             ntpTick(sh);
+            send('aiget');
             // Land the caret in the address bar, ready to type a URL (split
             // mode relays this to the bar view, which owns keyboard focus).
             if (q) q.value = '';
@@ -5379,6 +5380,12 @@
         sh.getElementById('ntptl').addEventListener('click', function (e) {
             var t = e.target.closest && e.target.closest('.ti');
             if (t) send('navigate:' + t.getAttribute('data-u'));
+        });
+        var cb = sh.getElementById('ntpmcpb');
+        if (cb) rawOn(cb, 'click', function (e) {
+            if (!e || !e.isTrusted || cb.disabled) return;
+            cb.disabled = true; cb.textContent = 'Connecting\u2026';
+            send('aiadd');
         });
         // The overlay sits on top of a live page — keystrokes/clicks/wheel
         // must not reach that page's handlers (e.g. YouTube 'k' = pause).
@@ -6244,7 +6251,39 @@
             '<span class="qc" data-go="about:help">How to use</span>' +
             '<span class="qc" data-go="about:shortcuts">Shortcuts <kbd>' + (IS_MAC ? '⌘/' : 'Ctrl+/') + '</kbd></span></div>' +
             '<div class="rc" id="ntprc"><h2>Recent</h2><div class="tl" id="ntptl"></div></div>' +
-            '<div class="hn"><i></i><span>MCP server ready &middot; connect any client over <code>stdio</code></span></div></div>';
+            '<div class="hn" id="ntpmcp"><i></i><span id="ntpmcpt">MCP server ready &middot; connect any client over <code>stdio</code></span>' +
+            '<button id="ntpmcpb" type="button" hidden>Connect your AI</button></div></div>';
+    }
+    // "Connect your AI" on the overlay start page (shared-view modes): the one-click part of newtab.html's (host: AiConnect, push b:103)
+    function paintNtpClaude(sh, j) {
+        var box = sh.getElementById('ntpmcp'), txt = sh.getElementById('ntpmcpt'), btn = sh.getElementById('ntpmcpb');
+        if (!box || !txt || !btn) return;
+        var names = function (l) {
+            var n = l.map(function (c) { return '<b>' + esc(c.name) + '</b>'; });
+            return n.length <= 2 ? n.join(' and ') : n.slice(0, 2).join(', ') + ' and ' + (n.length - 2) + ' more';
+        };
+        var found = (j.cl || []).filter(function (c) { return c.found; });
+        var on = found.filter(function (c) { return c.on; }), off = found.filter(function (c) { return !c.on && !c.skip; });
+        var bad = off.filter(function (c) { return c.msg; });
+        box.className = 'hn';
+        btn.disabled = false; btn.hidden = true;
+        btn.textContent = off.length && off.every(function (c) { return /^claude/.test(c.id); }) ? 'Connect to Claude' : 'Connect your AI';
+        if (!found.length || (!on.length && !off.length)) { txt.innerHTML = 'MCP server ready &middot; connect any client over <code>stdio</code>'; return; }
+        if (off.length && j.err) { box.classList.add('warn'); txt.textContent = j.err; return; }
+        if (bad.length) {
+            box.classList.add('warn');
+            txt.innerHTML = '<b>' + esc(bad[0].name) + '</b> ' + esc(bad[0].msg) + (bad.length > 1 ? ' &middot; ' + (bad.length - 1) + ' more' : '');
+            btn.textContent = 'Try again'; btn.hidden = false; return;
+        }
+        if (off.length) {
+            box.classList.add('off');
+            txt.innerHTML = on.length ? 'Connected to ' + names(on) + ' &middot; ' + off.length + ' more found' : 'Let ' + names(off) + ' use this browser';
+            btn.hidden = false; return;
+        }
+        var added = j.done ? on.filter(function (c) { return c.added; }) : [];
+        var reopen = added.filter(function (c) { return c.reopen; });
+        txt.innerHTML = 'Connected to ' + names(on) + (reopen.length > 1 ? ' &middot; reopen ' + names(reopen) + ' to start'
+            : reopen.length ? ' &middot; ' + esc(reopen[0].after) : added.length ? ' &middot; ' + esc(added[0].after) : '');
     }
 
     // ---------------- exit fades ----------------
@@ -7432,6 +7471,18 @@
             '#ntp .ti > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }' +
             '#ntp .hn { position: fixed; bottom: 22px; left: 0; right: 0; width: max-content; max-width: calc(100% - 40px); margin: 0 auto; display: flex; align-items: center; gap: 9px; padding: 7px 14px; border-radius: 999px; background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.06); color: #a39d96; font-size: 12px; white-space: nowrap; overflow: hidden; pointer-events: none; }' +
             '#ntp .hn i { width: 7px; height: 7px; border-radius: 50%; background: #6bd49a; box-shadow: 0 0 0 3px rgba(107,212,154,.16); flex: none; }' +
+            '#ntp .hn > span { overflow: hidden; text-overflow: ellipsis; }' +
+            '#ntp .hn b { color: #e4ded8; font-weight: 600; }' +
+            '#ntp .hn.off i { background: #8a847d; box-shadow: 0 0 0 3px rgba(138,132,125,.16); }' +
+            '#ntp .hn.warn i { background: #e6b35c; box-shadow: 0 0 0 3px rgba(230,179,92,.18); }' +
+            '#ntp .hn button { pointer-events: auto; flex: none; height: 26px; margin: -3px -9px -3px 3px; padding: 0 13px; border: 0; border-radius: 999px; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; color: #1d130c; background: hsl(var(--h) 100% 74%); transition: background .22s cubic-bezier(.2,.8,.2,1), transform .18s cubic-bezier(.2,.8,.2,1), opacity .22s; }' +
+            '#ntp .hn button:hover { background: hsl(var(--h) 100% 80%); }' +
+            '#ntp .hn button:active { transform: scale(.95); }' +
+            '#ntp .hn button[disabled] { cursor: default; opacity: .65; transform: none; }' +
+            '#ntp .hn button[hidden] { display: none; }' +
+            '#ntp .hn a { pointer-events: auto; flex: none; cursor: pointer; color: #cfc9c3; text-decoration: underline; text-decoration-color: rgba(207,201,195,.3); text-underline-offset: 3px; }' +
+            '#ntp .hn a:hover { color: #f5f2ef; text-decoration-color: rgba(245,242,239,.6); }' +
+            '#ntp .hn a[hidden] { display: none; }' +
             // </ntp-generated>
             '#rwb{position:relative}#rwb .rdot{position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:#ff5f57;box-shadow:0 0 6px rgba(255,95,87,.9);display:none}' +
             '#rwb.rec .rdot{display:block;animation:rwpulse 1.6s ease-in-out infinite}' +
@@ -8261,6 +8312,7 @@
                     // {b:47} carries approval ids: it must never reach page scripts.
                     if (INTERNAL_DOC && !(j && (j.b === 47 || j.b === 48 || j.b === 49))) try { document.dispatchEvent(new CustomEvent('brain-msg', { detail: j })); } catch (e0) { }
                     if (j && j.b === 60) { if (ROLE === 'page') runPageCmd(j.c); return; }
+                    if (j && j.b === 103) { paintNtpClaude(sh, j); return; }
                     if (j && j.split && !SPLIT) SPLIT = true;
                     if (j && j.b === 9 && Array.isArray(j.tabs)) {
                         var stale = reconcilePending(j.tabs); // sets state.tabs

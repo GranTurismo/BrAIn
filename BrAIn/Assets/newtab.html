@@ -86,7 +86,51 @@
     background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.06);
     color: #a39d96; font-size: 12px; white-space: nowrap; overflow: hidden; pointer-events: none; }
   #ntp .hn i { width: 7px; height: 7px; border-radius: 50%; background: #6bd49a; box-shadow: 0 0 0 3px rgba(107,212,154,.16); flex: none; }
+  #ntp .hn > span { overflow: hidden; text-overflow: ellipsis; }
+  #ntp .hn b { color: #e4ded8; font-weight: 600; }
+  /* Connect to Claude: the pill turns into a one-click button while a Claude app lacks BrAIn */
+  #ntp .hn.off i { background: #8a847d; box-shadow: 0 0 0 3px rgba(138,132,125,.16); }
+  #ntp .hn.warn i { background: #e6b35c; box-shadow: 0 0 0 3px rgba(230,179,92,.18); }
+  #ntp .hn button { pointer-events: auto; flex: none; height: 26px; margin: -3px -9px -3px 3px; padding: 0 13px; border: 0; border-radius: 999px;
+    cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; color: #1d130c; background: hsl(var(--h) 100% 74%);
+    transition: background .22s cubic-bezier(.2,.8,.2,1), transform .18s cubic-bezier(.2,.8,.2,1), opacity .22s; }
+  #ntp .hn button:hover { background: hsl(var(--h) 100% 80%); }
+  #ntp .hn button:active { transform: scale(.95); }
+  #ntp .hn button[disabled] { cursor: default; opacity: .65; transform: none; }
+  #ntp .hn button[hidden] { display: none; }
+  #ntp .hn a { pointer-events: auto; flex: none; cursor: pointer; color: #cfc9c3; text-decoration: underline;
+    text-decoration-color: rgba(207,201,195,.3); text-underline-offset: 3px; }
+  #ntp .hn a:hover { color: #f5f2ef; text-decoration-color: rgba(245,242,239,.6); }
+  #ntp .hn a[hidden] { display: none; }
 /*NTP-CSS-END*/
+
+  /* ---- Connect your AI: the per-app list above the pill (slide only, no fade: see #sug) ---- */
+  #aip { position: fixed; bottom: 70px; left: 0; right: 0; margin: 0 auto; width: min(420px, calc(100% - 40px)); z-index: 5;
+    max-height: calc(100vh - 90px); overflow-y: auto; overscroll-behavior: contain;
+    padding: 6px; border-radius: 18px; background: #1e1b18; border: 1px solid rgba(255,255,255,.1);
+    box-shadow: 0 24px 60px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.06); animation: aipin .18s cubic-bezier(.16,1,.3,1); }
+  #aip[hidden] { display: none; }
+  @keyframes aipin { from { transform: translateY(6px); } to { transform: none; } }
+  @media (prefers-reduced-motion: reduce) { #aip { animation: none; } }
+  #aip .ah { padding: 9px 12px 5px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #8a847d; }
+  #aip .ar { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 12px; }
+  #aip .ar:hover { background: rgba(255,255,255,.04); }
+  #aip .an { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; text-align: left; }
+  #aip .an b { font-size: 13px; font-weight: 600; color: #ece6e0; }
+  #aip .an small { font-size: 12px; font-weight: 400; color: #8a847d; }
+  #aip .an span { font-size: 12px; color: #8a847d; overflow: hidden; text-overflow: ellipsis; }
+  #aip .an span.ok { color: #6bd49a; }
+  #aip .an span.bad { color: #e6b35c; white-space: normal; }
+  #aip .sw { flex: none; width: 34px; height: 20px; padding: 0; border: 0; border-radius: 999px; cursor: pointer; position: relative;
+    background: rgba(255,255,255,.14); transition: background .2s cubic-bezier(.2,.8,.2,1); }
+  #aip .sw::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #f4efe9;
+    box-shadow: 0 1px 2px rgba(0,0,0,.35); transition: transform .2s cubic-bezier(.2,.8,.2,1); }
+  #aip .sw[aria-checked="true"] { background: hsl(var(--h) 100% 74%); }
+  #aip .sw[aria-checked="true"]::after { transform: translateX(14px); }
+  #aip .sw[disabled] { cursor: default; opacity: .45; }
+  #aip .ax, #aip .af { padding: 8px 12px; font-size: 12px; color: #8a847d; text-align: left; }
+  #aip .af { border-top: 1px solid rgba(255,255,255,.06); margin-top: 2px; }
+  #aip .af a { color: #cfc9c3; cursor: pointer; text-decoration: underline; text-decoration-color: rgba(207,201,195,.3); text-underline-offset: 3px; }
 
   /* ---- search suggestions (same sources and ranking as the address bar) ---- */
   #ntp .sbox { position: relative; z-index: 3; }
@@ -136,7 +180,9 @@
     <span class="qc" data-go="about:shortcuts" id="sc">Shortcuts <kbd id="kbsc"></kbd></span>
   </div>
   <div class="rc" id="recent"><h2>Recent</h2><div class="tl" id="tiles"></div></div>
-  <div class="hn"><i></i><span>MCP server ready &middot; connect any client over <code>stdio</code></span></div>
+  <div class="hn" id="mcp"><i></i><span id="mcpt">MCP server ready &middot; connect any client over <code>stdio</code></span><a id="mcpc" role="button" tabindex="0" hidden>Choose</a><button id="mcpb" type="button" hidden>Connect your AI</button></div>
+  <div id="aip" role="dialog" aria-label="AI apps" hidden><div class="ah">AI apps on this computer</div><div id="ail"></div>
+    <div class="af">Another MCP client? <a id="aihelp">How to connect it</a></div></div>
 </div>
 <script>
   function send(cmd) {
@@ -150,6 +196,89 @@
   var mac = /Mac/.test(navigator.platform);
   document.getElementById('kb').textContent = mac ? '\u2318K' : 'Ctrl K';
   document.getElementById('kbsc').textContent = mac ? '\u2318/' : 'Ctrl+/';
+  // ---- Connect your AI: one click adds BrAIn's MCP server to every AI app found; Choose lists them with a switch each
+  // (host: AiConnect, push b:103; commands aiget, aiadd, aiset:<id>:<1|0>)
+  (function () {
+    var $ = function (id) { return document.getElementById(id); };
+    var box = $('mcp'), txt = $('mcpt'), btn = $('mcpb'), ch = $('mcpc'), pan = $('aip'), list = $('ail');
+    var last = null, busy = '';
+    function h(x) { return String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
+    function names(l) {
+      var n = l.map(function (c) { return '<b>' + h(c.name) + '</b>'; });
+      return n.length <= 2 ? n.join(' and ') : n.slice(0, 2).join(', ') + ' and ' + (n.length - 2) + ' more';
+    }
+    function render(j) {
+      last = j;
+      var found = (j.cl || []).filter(function (c) { return c.found; });
+      // an app the user switched off (skip) is not offered again here: only in the list
+      var on = found.filter(function (c) { return c.on; }), off = found.filter(function (c) { return !c.on && !c.skip; });
+      var bad = off.filter(function (c) { return c.msg; });
+      box.className = 'hn';
+      btn.hidden = true; btn.disabled = false;
+      btn.textContent = off.length && off.every(function (c) { return /^claude/.test(c.id); }) ? 'Connect to Claude' : 'Connect your AI';
+      ch.hidden = !found.length; ch.textContent = off.length || !on.length ? 'Choose' : 'Manage';
+      if (!found.length || (!on.length && !off.length)) txt.innerHTML = 'MCP server ready &middot; connect any client over <code>stdio</code>';
+      else if (off.length && j.err) { box.classList.add('warn'); txt.textContent = j.err; }
+      else if (bad.length) {
+        box.classList.add('warn');
+        txt.innerHTML = '<b>' + h(bad[0].name) + '</b> ' + h(bad[0].msg) + (bad.length > 1 ? ' &middot; ' + (bad.length - 1) + ' more' : '');
+        btn.textContent = 'Try again'; btn.hidden = false;
+      } else if (off.length) {
+        box.classList.add('off');
+        txt.innerHTML = on.length ? 'Connected to ' + names(on) + ' &middot; ' + off.length + ' more found' : 'Let ' + names(off) + ' use this browser';
+        btn.hidden = false;
+      } else {
+        var added = j.done ? on.filter(function (c) { return c.added; }) : [];
+        var reopen = added.filter(function (c) { return c.reopen; });
+        txt.innerHTML = 'Connected to ' + names(on) + (reopen.length > 1 ? ' &middot; reopen ' + names(reopen) + ' to start'
+          : reopen.length ? ' &middot; ' + h(reopen[0].after) : added.length ? ' &middot; ' + h(added[0].after) : '');
+      }
+      renderList();
+    }
+    function renderList() {
+      var j = last || {}, all = j.cl || [];
+      var found = all.filter(function (c) { return c.found; }), gone = all.filter(function (c) { return !c.found; });
+      list.innerHTML = (found.length ? '' : '<div class="ax">No AI app that BrAIn can connect to was found on this computer.</div>') +
+        found.map(function (c) {
+          var st = busy === c.id ? ['', 'Working\u2026'] : c.theirs ? ['ok', 'Set up by you'] : c.on ? ['ok', j.done && c.added ? 'Connected \u00b7 ' + c.after : 'Connected']
+            : c.msg ? ['bad', c.msg] : ['', 'Not connected'];
+          return '<div class="ar"><div class="an"><b>' + h(c.name) + (c.also ? ' <small>' + h(c.also) + '</small>' : '') + '</b>' +
+            '<span class="' + st[0] + '">' + h(st[1]) + '</span></div>' +
+            '<button class="sw" role="switch" type="button" data-id="' + h(c.id) + '" aria-checked="' + (c.on ? 'true' : 'false') + '" aria-label="' + h(c.name) + '"' +
+            (c.theirs || busy ? ' disabled' : '') + (c.theirs ? ' title="Set up by you: BrAIn leaves it as it is"' : '') + '></button></div>';
+        }).join('') +
+        (gone.length ? '<div class="ax">Also works with ' + gone.map(function (c) { return h(c.name); }).join(', ') + '</div>' : '');
+    }
+    function toggle(show) {
+      pan.hidden = !show;
+      if (show) renderList();
+    }
+    btn.addEventListener('click', function (e) {
+      if (!e.isTrusted || btn.disabled) return;
+      btn.disabled = true; btn.textContent = 'Connecting\u2026';
+      send('aiadd');
+    });
+    ch.addEventListener('click', function (e) { if (e.isTrusted) toggle(pan.hidden); });
+    ch.addEventListener('keydown', function (e) { if (e.isTrusted && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(pan.hidden); } });
+    list.addEventListener('click', function (e) {
+      var sw = e.target.closest && e.target.closest('.sw');
+      if (!e.isTrusted || !sw || sw.disabled || busy) return;
+      busy = sw.getAttribute('data-id');
+      send('aiset:' + busy + ':' + (sw.getAttribute('aria-checked') === 'true' ? '0' : '1'));
+      renderList();
+    });
+    $('aihelp').addEventListener('click', function (e) { if (e.isTrusted) send('navigate:about:help'); });
+    document.addEventListener('mousedown', function (e) {
+      if (!pan.hidden && !pan.contains(e.target) && e.target !== ch) toggle(false);
+    });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !pan.hidden) toggle(false); });
+    document.addEventListener('brain-msg', function (e) {
+      if (!e.detail || e.detail.b !== 103) return;
+      busy = '';
+      render(e.detail);
+    });
+    send('aiget');
+  })();
   document.querySelector('.qa').addEventListener('click', function (e) {
     var c = e.target.closest && e.target.closest('.qc');
     if (!c) return;
