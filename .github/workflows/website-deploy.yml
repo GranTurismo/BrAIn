@@ -6,7 +6,7 @@ name: Deploy website
 # Required repo secrets:
 #   SERVER_HOST       e.g. 51.77.65.222
 #   SERVER_USER       e.g. ubuntu
-#   SERVER_PASSWORD   SSH password
+#   SERVER_SSH_KEY    private half of the deploy key (the server takes SSH keys only)
 #
 # The server logs in to GHCR with this job's own GITHUB_TOKEN (valid while the
 # job runs — long enough to pull), so no PAT is needed.
