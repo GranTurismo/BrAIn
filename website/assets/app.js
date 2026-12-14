@@ -184,8 +184,8 @@ void main(){
 
 /* ------------------------------------------------------------------ MCP tool marquee */
 (function marquee() {
-  const read = ['browser_snapshot', 'browser_text', 'browser_markdown', 'browser_html', 'browser_find', 'browser_describe', 'browser_listeners', 'browser_rewind', 'browser_state', 'browser_console_log', 'browser_network_requests', 'browser_cookies', 'browser_screenshot', 'browser_tabs', 'browser_wait_for', 'browser_evaluate'];
-  const act = ['browser_navigate', 'browser_click', 'browser_click_at', 'browser_double_click', 'browser_hover', 'browser_type', 'browser_type_text', 'browser_press_key', 'browser_select_option', 'browser_set_checked', 'browser_scroll', 'browser_new_tab', 'browser_switch_tab', 'browser_close_tab', 'browser_upload', 'browser_ask_human', 'browser_reload', 'browser_back', 'browser_forward', 'browser_zoom', 'browser_pdf'];
+  const read = ['browser_snapshot', 'browser_text', 'browser_markdown', 'browser_html', 'browser_find', 'browser_describe', 'browser_listeners', 'browser_rewind', 'browser_state', 'browser_console_log', 'browser_network_requests', 'browser_cookies', 'browser_screenshot', 'browser_tabs', 'browser_wait_for', 'browser_evaluate', 'browser_history', 'browser_downloads', 'browser_activity', 'browser_find_in_page', 'browser_network_har', 'browser_api_list', 'userscript_list'];
+  const act = ['browser_navigate', 'browser_click', 'browser_click_at', 'browser_double_click', 'browser_hover', 'browser_type', 'browser_type_text', 'browser_press_key', 'browser_select_option', 'browser_set_checked', 'browser_scroll', 'browser_new_tab', 'browser_switch_tab', 'browser_close_tab', 'browser_upload', 'browser_ask_human', 'browser_reload', 'browser_back', 'browser_forward', 'browser_zoom', 'browser_pdf', 'browser_tab', 'browser_bookmark', 'browser_scroll_to', 'browser_run_flow', 'browser_api_run', 'userscript_create', 'browser_ghost'];
   const row = (el, list, cls) => { const html = list.map(t => `<span class="tool ${cls}">${t}</span>`).join(''); el.innerHTML = html + html; };
   row($('#mq1'), act, 'act'); row($('#mq2'), read, '');
 })();
@@ -531,11 +531,11 @@ function Scrubber(track, fill, thumb, ticksEl, onChange) {
   const tabs = $('#cfgTabs');
   const K = s => `<span class="n">"${s}"</span>`, S = s => `<span class="s">"${esc(s)}"</span>`;
   const cfg = {
-    mac: { raw: '{\n  "mcpServers": {\n    "brain": {\n      "command": "/Applications/BrAIn.app/Contents/MacOS/BrAIn"\n    }\n  }\n}', },
+    mac: { raw: '{\n  "mcpServers": {\n    "brain": {\n      "command": "/Applications/BrAIn.app/Contents/MacOS/BrAIn",\n      "args": ["mcp"]\n    }\n  }\n}', },
     win: { raw: '{\n  "mcpServers": {\n    "brain": {\n      "command": "C:\\\\Program Files\\\\BrAIn\\\\BrAIn.exe"\n    }\n  }\n}' },
-    linux: { raw: '{\n  "mcpServers": {\n    "brain": {\n      "command": "/home/you/.local/bin/brain"\n    }\n  }\n}' },
+    linux: { raw: '{\n  "mcpServers": {\n    "brain": {\n      "command": "/home/you/.local/bin/brain",\n      "args": ["mcp"]\n    }\n  }\n}' },
     ssh: { raw: '{\n  "mcpServers": {\n    "brain": {\n      "command": "ssh",\n      "args": ["you@server", "brain", "mcp"]\n    }\n  }\n}' },
-    args: { raw: '{\n  "mcpServers": {\n    "brain": {\n      "command": "/Applications/BrAIn.app/Contents/MacOS/BrAIn",\n      "args": ["https://example.com"]\n    }\n  }\n}' },
+    args: { raw: '{\n  "mcpServers": {\n    "brain-work": {\n      "command": "/Applications/BrAIn.app/Contents/MacOS/BrAIn",\n      "args": ["--profile", "Work", "mcp"]\n    }\n  }\n}' },
   };
   const colour = raw => esc(raw).replace(/(&quot;)([^&]*?)(&quot;)(\s*:)/g, '<span class="n">"$2"</span>$4').replace(/:\s*(&quot;)([^&]*?)(&quot;)/g, ': <span class="s">"$2"</span>').replace(/(&quot;)([^&]*?)(&quot;)/g, '<span class="s">"$2"</span>');
   let cur = /Windows/.test(navigator.userAgent) ? 'win' : /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) ? 'linux' : 'mac';

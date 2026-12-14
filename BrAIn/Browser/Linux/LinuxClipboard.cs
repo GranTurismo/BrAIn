@@ -10,6 +10,19 @@ internal static class LinuxClipboard
         return GLib.TakeStr(p);
     }
 
+    /// <summary>Copies a secret (a saved password): not handed to a clipboard manager, so it doesn't outlive its clearing.</summary>
+    public static bool SetSecret(string text)
+    {
+        Gtk.gtk_clipboard_set_text(Gtk.Clipboard(), text, -1);
+        return true;
+    }
+
+    public static void Clear() => Gtk.gtk_clipboard_clear(Gtk.Clipboard());
+
+    /// <summary>The clipboard holds something a password manager marked secret (KDE's convention, also used by KeePassXC).</summary>
+    public static bool HoldsSecret()
+        => Gtk.gtk_clipboard_wait_is_target_available(Gtk.Clipboard(), Gtk.gdk_atom_intern("x-kde-passwordManagerHint", 0)) != 0;
+
     public static bool SetText(string text)
     {
         var cb = Gtk.Clipboard();

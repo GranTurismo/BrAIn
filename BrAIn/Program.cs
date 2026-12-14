@@ -16,6 +16,19 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // macOS without TMPDIR (started by an AI app, over ssh, by launchd): temporary files go to the user's private
+        // temporary folder, not the shared /tmp (Cli/Posix.cs). First, before anything asks where temporary files go.
+        if (OperatingSystem.IsMacOS()) Cli.Posix.UsePrivateTempDir();
+        // --profile <name|id>: which profile this process runs (Browser/Profiles.cs); everything below keeps its data in that profile's folder
+        args = Profiles.TakeArgs(args, out var profileError);
+        if (profileError is null && !Profiles.Current.IsMain && OperatingSystem.IsMacOS() && args.Contains("--no-toolbar"))
+            profileError = "--no-toolbar can't be used with a profile other than the main one on macOS: pages would use the main profile's sign-ins.";
+        if (profileError is not null)
+        {
+            if (OperatingSystem.IsWindows()) AttachConsole(-1);
+            Console.Error.WriteLine("BrAIn: " + profileError);
+            return 2;
+        }
         // `brain open …`, `brain view`, …: the command line talks to the running browser (starting one when needed) and
         // never opens a window of its own.
         // Plain `brain` typed in a terminal on a machine with no display: there is no window to open here, so say how it is
@@ -30,6 +43,7 @@ public static class Program
             return rc;
         }
         var code = MainAsync(args).GetAwaiter().GetResult();
+        Profiles.MarkClosed();
         // Whatever is still parked (the MCP reader on stdin, WebKit helper threads) must not keep a closed browser alive.
         Environment.Exit(code);
         return code;
@@ -59,6 +73,9 @@ public static class Program
                   --grant-permissions Auto-allow camera/mic/location/etc. without asking
                                       (default: sites show a permission prompt)
                   --no-fullscreen     Do not open in full screen
+                  --profile <name>    Run this profile: its own sign-ins, passwords, history, bookmarks,
+                                      site scripts and settings (default: the main profile; also
+                                      BRAIN_PROFILE). Works for the command line too: brain --profile Work open …
                   --no-split          (macOS) keep the toolbar inside the page instead of in
                                       its own native view above it (also BRAIN_SPLIT=0)
                   --selftest-tabs     Run the tab-switching self-test, write selftest-tabs.txt, exit
@@ -113,6 +130,9 @@ public static class Program
             Cli.Headless.MarkActive();
             BrowserController.Log("headless: no visible window (terminal mode)");
         }
+
+        // Relaunched after an update: the other profiles that were open come back too (Browser/Profiles.cs)
+        if (!headless && !daemon && !args.Contains("--selftest-tabs") && !Profiles.ReopenAfterUpdate()) return 0;
 
         var selfTest = args.Contains("--selftest-tabs");
         if (selfTest && args.Contains("--selftest-evict")) Environment.SetEnvironmentVariable("BRAIN_MAXLIVE", "3"); // opt-in cap to exercise eviction

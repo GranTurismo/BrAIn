@@ -118,6 +118,18 @@ internal static partial class MacWindow
         ObjC.Send(nsWindow, ObjC.Sel("orderFrontRegardless"));
     }
 
+    /// <summary>Hands the activation to another running BrAIn (a profile's window, Profiles.Open): this app is the active one, so
+    /// macOS lets it.</summary>
+    internal static void ActivateApp(int pid)
+    {
+        var app = ObjC.Send(ObjC.GetClass("NSRunningApplication"), ObjC.Sel("runningApplicationWithProcessIdentifier:"), (IntPtr)pid);
+        if (app == IntPtr.Zero) return;
+        var nsApp = ObjC.Send(ObjC.GetClass("NSApplication"), ObjC.Sel("sharedApplication"));
+        if (ObjC.SendBool(nsApp, ObjC.Sel("respondsToSelector:"), ObjC.Sel("yieldActivationToApplication:")) != 0)
+            ObjC.Send(nsApp, ObjC.Sel("yieldActivationToApplication:"), app); // macOS 14+: cooperative activation
+        ObjC.Send(app, ObjC.Sel("activateWithOptions:"), (IntPtr)1);          // NSApplicationActivateAllWindows
+    }
+
     /// <summary>Current backing scale factor (pixels per point) for a window.</summary>
     internal static double BackingScale(IntPtr nsWindow)
         => ObjC.SendDouble(nsWindow, ObjC.Sel("backingScaleFactor"));

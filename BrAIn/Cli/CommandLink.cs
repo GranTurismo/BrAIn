@@ -33,7 +33,7 @@ internal static partial class CommandLink
         var exe = Environment.ProcessPath;
         if (string.IsNullOrEmpty(exe) || !exe.Contains(".app/Contents/MacOS/", StringComparison.Ordinal)) return null; // a development build
         var home = OsPaths.Home();
-        var marker = Path.Combine(ControlPaths.StoreDir(), "brain-command.txt");
+        var marker = Path.Combine(Profiles.Root, "brain-command.txt"); // the app's, not a profile's
 
         // settled before: keep that link pointing at a BrAIn that exists; if the user removed it, leave it removed
         if (File.Exists(marker))

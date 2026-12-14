@@ -44,11 +44,32 @@ public sealed class Seatbelt
     // Order matters: the first match names the reason shown to the user.
     private static readonly (string Why, Regex Re)[] Words =
     {
-        ("looks like a payment or purchase", new(@"\b(buy|purchase|pay|payment|place\s+(your\s+)?order|order\s+now|checkout|check\s+out|complete\s+(order|purchase)|donate|transfer|withdraw|deposit|subscribe|upgrade|купить|оплатить|оформить\s+заказ|გადახდა|ყიდვა|შეძენა|შეკვეთ\w*)\b", Rx)),
-        ("looks like a deletion", new(@"\b(delete|erase|remove\s+account|close\s+account|deactivate|terminate|cancel\s+(my\s+)?(subscription|account|plan|order)|unlink|revoke|удалить|წაშლა|გაუქმება)\b", Rx)),
-        ("looks like sending or publishing", new(@"\b(send|post|publish|tweet|reply|submit|отправить|опубликовать|გაგზავნა|გამოქვეყნება)\b", Rx)),
-        ("looks like agreeing or authorizing", new(@"\b(i\s+agree|agree\s+(and|&)\s+\w+|authorize|grant\s+access|accept\s+(and|&)\s+\w+|confirm|დათანხმება|დადასტურება|подтвердить)\b", Rx)),
+        ("looks like a payment or purchase", new(@"\b(buy|purchase|pay|payment|place\s+(your\s+)?order|order\s+now|checkout|check\s+out|complete\s+(order|purchase)|donate|transfer|withdraw|deposit|subscribe|upgrade|купить|оплатить|оформить\s+заказ|გადახდა|ყიდვა|შეძენა|შეკვეთ\w*|kaufen|jetzt\s+kaufen|bezahlen|zahlungspflichtig\s+bestellen|kaufen\s+und\s+bezahlen|acheter|payer|commander|valider\s+(la\s+)?commande|comprar|pagar|finalizar\s+(compra|pedido)|realizar\s+pedido|acquista|paga|procedi\s+all.ordine|satın\s+al|öde|kup|zapłać|zamawiam)\b", Rx)),
+        ("looks like a deletion", new(@"\b(delete|erase|remove\s+account|close\s+account|deactivate|terminate|cancel\s+(my\s+)?(subscription|account|plan|order)|unlink|revoke|удалить|წაშლა|გაუქმება|löschen|supprimer|eliminar|borrar|elimina|excluir|apagar|sil|usuń)\b", Rx)),
+        ("looks like sending or publishing", new(@"\b(send|post|publish|tweet|reply|submit|отправить|опубликовать|გაგზავნა|გამოქვეყნება|senden|absenden|veröffentlichen|envoyer|publier|enviar|publicar|invia|pubblica|gönder|wyślij)\b", Rx)),
+        ("looks like agreeing or authorizing", new(@"\b(i\s+agree|agree\s+(and|&)\s+\w+|authorize|grant\s+access|accept\s+(and|&)\s+\w+|confirm|დათანხმება|დადასტურება|подтвердить|bestätigen|confirmer|confirmar|conferma|onayla|potwierdź)\b", Rx)),
     };
+    /// <summary><see cref="Words"/> as one JavaScript pattern (flags "iu"): JavaScript's \b and \w know only ASCII letters, so word
+    /// edges become Unicode look-arounds. Used by the page helper's guard on agent scripts (brain.js armBelt).</summary>
+    internal static readonly string JsWords = string.Join("|", Words.Select(w =>
+    {
+        var src = w.Re.ToString();
+        if (src.StartsWith(@"\b(", StringComparison.Ordinal) && src.EndsWith(@")\b", StringComparison.Ordinal)) src = src[3..^3];
+        src = src.Replace(@"\w", @"[\p{L}\p{N}_]");
+        return @"(?<![\p{L}\p{N}_])(?:" + src + @")(?![\p{L}\p{N}_])";
+    }));
+
+    /// <summary>The pattern an agent's script is guarded with on this page, or null when none is needed: not in ask mode, or the user
+    /// allowed this site for a while. (Full control is checked by the caller.)</summary>
+    public string? ScriptGuard(string? url)
+    {
+        if (_mode != ModeAsk) return null;
+        var host = HostOf(null, url);
+        lock (_lock)
+            if (host.Length > 0 && _siteUntil.TryGetValue(host, out var until) && until > DateTime.UtcNow) return null;
+        return JsWords;
+    }
+
     private static readonly Regex CheckoutPath = new(@"/(checkout|payment|billing|pay|order|cart/confirm)\b", Rx);
 
     private sealed class Pending
@@ -141,10 +162,12 @@ public sealed class Seatbelt
         if (_mode != ModeAsk || !Gated.Contains(tool)) return false;
         if (tool.Equals("browser_press_key", StringComparison.OrdinalIgnoreCase))
         {
+            // Space presses a focused button or link exactly as Enter does. Every spelling the page helper accepts counts (Return is
+            // Enter there), and so does a combination ending in one (Ctrl+Enter sends a message in many apps).
             var k = args["key"]?.ToString() ?? "";
-            // Space presses a focused button or link exactly as Enter does
-            return k.Equals("Enter", StringComparison.OrdinalIgnoreCase) || k.Equals("NumpadEnter", StringComparison.OrdinalIgnoreCase)
-                || k is " " || k.Equals("Space", StringComparison.OrdinalIgnoreCase) || k.Equals("Spacebar", StringComparison.OrdinalIgnoreCase);
+            var last = k.Length > 1 && k.Contains('+') ? k[(k.LastIndexOf('+') + 1)..] : k;
+            if (last is " " or "\n" or "\r" or "\r\n") return true;
+            return last.Trim().ToLowerInvariant() is "enter" or "numpadenter" or "return" or "kp_enter" or "space" or "spacebar";
         }
         return true;
     }
@@ -160,7 +183,9 @@ public sealed class Seatbelt
         var actionable = facts is not null
             ? facts.Submit || facts.Tag is "button" or "a" or "input" || facts.Role is "button" or "link" or "menuitem"
             : loc is not null && (loc.Tag is "button" or "a" or "input" || loc.Role is "button" or "link" or "menuitem");
-        if (!actionable || label.Length == 0 || label.Length > 60)
+        // a long label is read up to 100 characters: making a "Place order" button wordy must not make it skip the question
+        if (label.Length > 100) label = label[..100];
+        if (!actionable || label.Length == 0)
         {
             if (facts is { Submit: true } && CheckoutPath.IsMatch(path)) return "submits a form on a checkout page";
             return null;

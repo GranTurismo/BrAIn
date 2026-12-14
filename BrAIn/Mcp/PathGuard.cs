@@ -24,10 +24,17 @@ internal static class PathGuard
         "Library/Application Support/1Password", "Library/Group Containers/group.com.apple.notes",
         "AppData/Roaming/Microsoft/Credentials", "AppData/Roaming/Microsoft/Protect", "AppData/Roaming/Mozilla", "AppData/Roaming/BrAIn",
         "AppData/Local/Google/Chrome", "AppData/Local/Microsoft/Edge", "AppData/Local/BraveSoftware", "AppData/Local/BrAIn",
+        // AI apps' sign-ins, other credential stores, and the macOS WebKit data where BrAIn's (every profile's) cookies live
+        ".codex", ".gemini", ".claude", ".config/claude", ".cursor", ".codeium", ".config/github-copilot", ".vscode/extensions/.auth",
+        ".terraform.d", ".cargo/credentials", ".config/rclone", ".m2", ".gradle", ".config/hub", ".config/doctl", ".oci", ".config/fish",
+        ".local/share/fish", ".bundle", ".config/heroku", ".vault-token", ".config/Code/User/globalStorage", ".mcp-auth",
+        "Library/HTTPStorages", "Library/WebKit", "Library/Containers", "Library/Group Containers", "Library/Application Support/Claude",
+        "Library/Application Support/Code/User/globalStorage", "Library/Application Support/Cursor", "AppData/Roaming/Claude",
     };
 
     /// <summary>Single files in the home folder.</summary>
-    private static readonly string[] HomeFiles = { ".netrc", ".npmrc", ".pypirc", ".pgpass", ".git-credentials", ".bash_history", ".zsh_history", ".python_history", ".kube/config" };
+    private static readonly string[] HomeFiles = { ".netrc", ".npmrc", ".pypirc", ".pgpass", ".git-credentials", ".bash_history", ".zsh_history", ".python_history", ".kube/config",
+        ".claude.json", ".vault-token", ".yarnrc", ".yarnrc.yml", ".gem/credentials", ".config/gh/hosts.yml", ".lesshst", ".mysql_history", ".psql_history", ".node_repl_history", ".sqlite_history" };
 
     private static readonly string[] SystemPrefixes =
     {
@@ -78,11 +85,29 @@ internal static class PathGuard
     internal static string Refusal(string reason)
         => $"BLOCKED: BrAIn does not let an AI agent read that file ({reason}). Do not look for another way to read it; if the user really wants it used, they can do that themselves.";
 
+    /// <summary>The local path a file: address names, in every spelling a browser accepts: file:///p, file:/p, file:p,
+    /// file://localhost/p, upper case, percent-escapes, a Windows drive (file:///C:/p), with or without ?query and #fragment.</summary>
+    internal static string FilePathOf(string url)
+    {
+        var rest = url.Trim()[5..].Replace('\\', '/');
+        var cut = rest.IndexOfAny(new[] { '?', '#' });
+        if (cut >= 0) rest = rest[..cut];
+        if (rest.StartsWith("//", StringComparison.Ordinal))
+        {
+            rest = rest[2..];
+            var slash = rest.IndexOf('/');
+            rest = slash < 0 ? "/" : rest[slash..]; // the host part (empty or localhost) is not part of the path
+        }
+        rest = Uri.UnescapeDataString(rest);
+        if (rest.Length >= 3 && rest[0] == '/' && char.IsLetter(rest[1]) && rest[2] == ':') rest = rest[1..]; // /C:/...
+        if (!rest.StartsWith('/') && !(rest.Length >= 2 && rest[1] == ':')) rest = "/" + rest;      // file:x is file:///x
+        return rest;
+    }
+
     /// <summary>The path with every link followed and <c>.</c>/<c>..</c> resolved, even for parts that do not exist yet.</summary>
     internal static string Real(string path)
     {
-        if (path.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
-            path = Uri.UnescapeDataString(new Uri(path).AbsolutePath);
+        if (path.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) path = FilePathOf(path);
         if (path.StartsWith("~/", StringComparison.Ordinal) || path == "~")
             path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path.Length > 2 ? path[2..] : "");
         var full = Path.GetFullPath(path);

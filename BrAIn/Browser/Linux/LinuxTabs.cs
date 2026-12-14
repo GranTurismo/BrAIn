@@ -49,7 +49,7 @@ internal static unsafe partial class LinuxTabs
     internal static Guid? TabOf(IntPtr view) => _views.TryGetValue(view, out var i) ? i.Tab : null;
 
     /// <summary>Whether the view belongs to a private / ghost tab.</summary>
-    internal static bool IsPrivate(IntPtr view) => _views.TryGetValue(view, out var i) && i.Private;
+    internal static bool IsPrivate(IntPtr view) => _views.TryGetValue(view, out var i) ? i.Private : PopupLineage.IsPrivate(view); // a pop-up: its tab's
 
     internal static void SetBootstrap(IntPtr bootView) => _boot = bootView;
 

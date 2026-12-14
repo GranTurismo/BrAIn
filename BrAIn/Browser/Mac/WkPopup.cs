@@ -146,7 +146,11 @@ internal static partial class WkPopup
 
             // A sized popup (OAuth/payment) keeps a real window so window.opener works.
             if (FeatureNumber(feats, "width") != IntPtr.Zero || FeatureNumber(feats, "height") != IntPtr.Zero)
-                return CreatePopupWindow(cfg, feats);
+            {
+                var pv = CreatePopupWindow(cfg, feats);
+                PopupLineage.Add(pv, webView, WkTabs.IsPrivateView(webView)); // links and camera/mic answers in it follow its tab
+                return pv;
+            }
 
             // Everything else becomes a normal browser tab.
             if (url.Length != 0) OnNewTab?.Invoke(webView, url);
@@ -224,6 +228,7 @@ internal static partial class WkPopup
         try
         {
             IntPtr win;
+            PopupLineage.Remove(webView);
             lock (_popupWindow) { if (!_popupWindow.Remove(webView, out win)) return; }
             if (win == IntPtr.Zero) return;
             // The window owns the web view (one reference), so it must not be released

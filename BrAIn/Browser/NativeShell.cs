@@ -278,6 +278,9 @@ internal static class NativeShell
 
     internal static string? ClipboardText() => OnMac ? Mac.WkClipboard.Text() : Linux.LinuxClipboard.Text();
     internal static bool SetClipboardText(string text) => OnMac ? Mac.WkClipboard.SetText(text) : Linux.LinuxClipboard.SetText(text);
+    internal static void SetClipboardSecret(string text) { if (OnMac) Mac.WkClipboard.SetSecret(text); else Linux.LinuxClipboard.SetSecret(text); }
+    internal static void ClearClipboard() { if (OnMac) Mac.WkClipboard.Clear(); else Linux.LinuxClipboard.Clear(); }
+    internal static bool ClipboardHoldsSecret() => OnMac ? Mac.WkClipboard.HoldsSecret() : Linux.LinuxClipboard.HoldsSecret();
 
     internal static bool SetClipboardImage(byte[] data, string mime, long pixels)
         => OnMac ? Mac.WkClipboard.SetImage(data, mime, pixels) : Linux.LinuxClipboard.SetImage(data, mime, pixels);

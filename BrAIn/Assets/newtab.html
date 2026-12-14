@@ -209,6 +209,11 @@
     }
     function render(j) {
       last = j;
+      if (j.main) { // another profile's window: AI apps connect to the main profile
+        box.className = 'hn'; btn.hidden = true; ch.hidden = true; pan.hidden = true;
+        txt.innerHTML = 'AI apps connect to <b>' + h(j.main) + '</b>, your main profile';
+        return;
+      }
       var found = (j.cl || []).filter(function (c) { return c.found; });
       // an app the user switched off (skip) is not offered again here: only in the list
       var on = found.filter(function (c) { return c.on; }), off = found.filter(function (c) { return !c.on && !c.skip; });
@@ -332,9 +337,9 @@
       var h = hostOf(u);
       html += '<div class="ti" style="--tc:' + hue(h) + ';animation-delay:' + (i * 45) + 'ms" data-u="' + u.replace(/"/g, '&quot;') + '" title="' + u.replace(/"/g, '&quot;') + '">' +
         '<span class="ic">' +
-        (icon ? '<img src="' + icon.replace(/"/g, '&quot;') + '" alt="" data-l="' + (h.charAt(0) || '?').toUpperCase() + '" onerror="this.parentNode.textContent=this.dataset.l">'
-              : (h.charAt(0) || '?').toUpperCase()) +
-        '</span><span>' + h + '</span></div>';
+        (icon ? '<img src="' + icon.replace(/"/g, '&quot;') + '" alt="" data-l="' + esc((h.charAt(0) || '?').toUpperCase()) + '" onerror="this.parentNode.textContent=this.dataset.l">'
+              : esc((h.charAt(0) || '?').toUpperCase())) +
+        '</span><span>' + esc(h) + '</span></div>';
     }
     tiles.innerHTML = html;
     box.classList.add('has');

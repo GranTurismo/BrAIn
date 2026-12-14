@@ -527,7 +527,7 @@ internal sealed class Viewer
         for (var i = 0; i < shown; i++)
         {
             var idx = pk.Top + i;
-            var label = (idx == pk.Index ? " ▸ " : "   ") + pk.Options[idx];
+            var label = (idx == pk.Index ? " ▸ " : "   ") + CliMain.TermSafe(pk.Options[idx], false); // the page wrote these: no terminal codes
             Row(top + 1 + i, label, idx == pk.Index ? "\e[1;48;5;24;97m" : "\e[48;5;236;37m");
         }
         Row(top + 1 + shown, " ↑↓ move · Enter choose · Esc cancel", "\e[2;7m");

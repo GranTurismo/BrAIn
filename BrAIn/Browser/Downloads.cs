@@ -145,7 +145,13 @@ public sealed class Downloads
         try
         {
             if (OperatingSystem.IsMacOS())
-                Process.Start("open", "-R " + Quote(it.Path));
+            {
+                // the path as ONE argument, never re-split from a string: a name can hold quotes and spaces
+                var psi = new ProcessStartInfo("/usr/bin/open") { UseShellExecute = false };
+                psi.ArgumentList.Add("-R");
+                psi.ArgumentList.Add(it.Path);
+                Process.Start(psi);
+            }
             else if (OperatingSystem.IsWindows())
                 Process.Start("explorer.exe", "/select," + Quote(it.Path));
             else
@@ -169,10 +175,27 @@ public sealed class Downloads
             if (p is not null && p.WaitForExit(4000) && p.ExitCode == 0) return;
         }
         catch { /* no gdbus / no file manager service: fall through */ }
-        Process.Start("xdg-open", Quote(Path.GetDirectoryName(path) ?? Dir));
+        var open = new ProcessStartInfo("xdg-open") { UseShellExecute = false };
+        open.ArgumentList.Add(Path.GetDirectoryName(path) ?? Dir);
+        Process.Start(open);
     }
 
     private static string Quote(string s) => "\"" + s + "\"";
+
+    /// <summary>What a log line may say about an address: the site — scheme://host[:port] — and never the user name, path,
+    /// query or fragment (they can carry tokens, and say what was read). Not even that for a private tab: callers that can tell
+    /// leave such lines out.</summary>
+    internal static string LogSite(string? url)
+    {
+        if (string.IsNullOrEmpty(url)) return "?";
+        try
+        {
+            var u = new Uri(url);
+            if (u.Host.Length == 0) return u.Scheme + ":";   // data:, blob:, about:, file: — the scheme says enough
+            return u.Scheme + "://" + u.Host + (u.IsDefaultPort ? "" : ":" + u.Port);
+        }
+        catch { return "?"; }
+    }
 
     internal static string Sanitize(string? name)
     {

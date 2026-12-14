@@ -169,7 +169,9 @@ internal sealed partial class Reader
         _links.Clear();
         var lines = new List<List<Run>>();
         var inCode = false;
-        foreach (var raw in _markdown.Replace("\r", "").Split('\n'))
+        // page text: no control character (escape sequences, carriage returns, C1 codes) reaches the terminal, only the
+        // styling this reader adds itself
+        foreach (var raw in CliMain.TermSafe(_markdown).Replace('\t', ' ').Split('\n'))
         {
             var line = raw.TrimEnd();
             if (line.StartsWith("```")) { inCode = !inCode; continue; }

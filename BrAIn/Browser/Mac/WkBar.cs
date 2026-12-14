@@ -15,7 +15,7 @@ namespace BrAIn.Browser.Mac;
 /// and receives host pushes via evaluateJavaScript. Everything must run on the
 /// main thread.
 /// </summary>
-internal static partial class WkBar
+internal static unsafe partial class WkBar
 {
     private const string LibObjC = "/usr/lib/libobjc.A.dylib";
     internal const double BarHeight = 46;
@@ -67,6 +67,7 @@ internal static partial class WkBar
     {
         try
         {
+            if (!FromOwnDocument(message)) return;
             var body = ObjC.Send(message, ObjC.Sel("body"));
             if (body == IntPtr.Zero || !ObjC.IsKindOf(body, "NSString")) return;
             var s = ObjC.NsStringToString(body);
@@ -110,11 +111,13 @@ internal static partial class WkBar
             ObjC.NsString(script), 0, 1);
         if (us != IntPtr.Zero) ObjC.Send(ucc, ObjC.Sel("addUserScript:"), us);
 
+        ChromeStore(cfg);
         var b = ObjC.SendRect(content, ObjC.Sel("bounds"));
         var frame = new MacWindow.CGRect { X = 0, Y = b.H - BarHeight, W = b.W, H = BarHeight };
         var wv = SendRectObj(ObjC.Send(ObjC.GetClass("WKWebView"), ObjC.Sel("alloc")),
             ObjC.Sel("initWithFrame:configuration:"), frame, cfg);
         if (wv == IntPtr.Zero) return false;
+        ObjC.Send(wv, ObjC.Sel("setNavigationDelegate:"), ChromeNav());
 
         // transparent: the page shows through while a popover is open
         var no = ObjC.Send(ObjC.GetClass("NSNumber"), ObjC.Sel("numberWithBool:"), IntPtr.Zero);
@@ -206,6 +209,7 @@ internal static partial class WkBar
     {
         try
         {
+            if (!FromOwnDocument(message)) return;
             var body = ObjC.Send(message, ObjC.Sel("body"));
             if (body == IntPtr.Zero || !ObjC.IsKindOf(body, "NSString")) return;
             var s = ObjC.NsStringToString(body);
@@ -234,11 +238,13 @@ internal static partial class WkBar
             ObjC.NsString(script), 0, 1);
         if (us != IntPtr.Zero) ObjC.Send(ucc, ObjC.Sel("addUserScript:"), us);
 
+        ChromeStore(cfg);
         var b = ObjC.SendRect(content, ObjC.Sel("bounds"));
         var frame = WkFrame.SideRect(b, Math.Min(SidePanelWidth, b.W));
         var wv = SendRectObj(ObjC.Send(ObjC.GetClass("WKWebView"), ObjC.Sel("alloc")),
             ObjC.Sel("initWithFrame:configuration:"), frame, cfg);
         if (wv == IntPtr.Zero) return false;
+        ObjC.Send(wv, ObjC.Sel("setNavigationDelegate:"), ChromeNav());
         WkFrame.Round(wv);
         ObjC.SendNInt(wv, ObjC.Sel("setAutoresizingMask:"), 17); // stick to the right edge, follow window height
         ObjC.SendNInt(wv, ObjC.Sel("setHidden:"), 1);
@@ -268,4 +274,76 @@ internal static partial class WkBar
         if (_side == IntPtr.Zero) return;
         ObjC.Send(_side, ObjC.Sel("evaluateJavaScript:completionHandler:"), ObjC.NsString(js), IntPtr.Zero);
     }
+
+    // ------------------------------------------------------------------ only BrAIn's own document
+
+    /// <summary>The toolbar and side panel get a throwaway site-data store of their own: the favicons they show (private tabs' and other
+    /// profiles' included) are never fetched through, or cached in, the main profile's store.</summary>
+    private static void ChromeStore(IntPtr cfg)
+    {
+        try
+        {
+            var st = ObjC.Send(ObjC.GetClass("WKWebsiteDataStore"), ObjC.Sel("nonPersistentDataStore"));
+            if (st != IntPtr.Zero) ObjC.Send(cfg, ObjC.Sel("setWebsiteDataStore:"), st);
+        }
+        catch { }
+    }
+
+    /// <summary>A message from the view's own top document (brain-bar.invalid / brain-side.invalid), not from a frame or another page.</summary>
+    private static bool FromOwnDocument(IntPtr message)
+    {
+        try
+        {
+            var fi = ObjC.Send(message, ObjC.Sel("frameInfo"));
+            if (fi == IntPtr.Zero) return true;
+            if (ObjC.SendBoolRet(fi, ObjC.Sel("isMainFrame")) == 0) return false;
+            var so = ObjC.Send(fi, ObjC.Sel("securityOrigin"));
+            var host = so == IntPtr.Zero ? null : ObjC.NsStringToString(ObjC.Send(so, ObjC.Sel("host")));
+            return host is "brain-bar.invalid" or "brain-side.invalid";
+        }
+        catch { return true; }
+    }
+
+    private static IntPtr _nav;
+
+    /// <summary>Navigation delegate of the toolbar and side panel: everything they send is trusted (MessageTrust: fromBar), so a web page
+    /// must never load in them — a link dropped on the toolbar, say, would otherwise become a page with every toolbar power. Their own
+    /// document and blank or inline frames load; any other navigation is cancelled. (Kept for the app's lifetime: the property is weak.)</summary>
+    private static IntPtr ChromeNav()
+    {
+        if (_nav != IntPtr.Zero) return _nav;
+        var cls = objc_allocateClassPair(ObjC.GetClass("NSObject"), "BrAInChromeNav", 0);
+        if (cls == IntPtr.Zero) return IntPtr.Zero;
+        ClassAddMethod(cls, ObjC.Sel("webView:decidePolicyForNavigationAction:decisionHandler:"),
+            (IntPtr)(delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, IntPtr, IntPtr, void>)&OnChromeDecide, "v@:@@?");
+        var proto = GetProtocol("WKNavigationDelegate");
+        if (proto != IntPtr.Zero) ClassAddProtocol(cls, proto);
+        objc_registerClassPair(cls);
+        _nav = ObjC.Send(ObjC.Send(cls, ObjC.Sel("alloc")), ObjC.Sel("init"));
+        return _nav;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+    private static void OnChromeDecide(IntPtr self, IntPtr cmd, IntPtr webView, IntPtr action, IntPtr handler)
+    {
+        nint policy = 0; // WKNavigationActionPolicyCancel
+        try
+        {
+            var req = ObjC.Send(action, ObjC.Sel("request"));
+            var u = req == IntPtr.Zero ? IntPtr.Zero : ObjC.Send(req, ObjC.Sel("URL"));
+            var abs = u == IntPtr.Zero ? IntPtr.Zero : ObjC.Send(u, ObjC.Sel("absoluteString"));
+            var url = abs == IntPtr.Zero ? "" : ObjC.NsStringToString(abs) ?? "";
+            var target = ObjC.Send(action, ObjC.Sel("targetFrame"));
+            var main = target != IntPtr.Zero && ObjC.SendBoolRet(target, ObjC.Sel("isMainFrame")) != 0;
+            if (target != IntPtr.Zero && (!main || OwnUrl(url))) policy = 1; // Allow
+            else Console.Error.WriteLine("[BrAIn] the toolbar/side panel refused to load another document");
+        }
+        catch { }
+        if (handler != IntPtr.Zero)
+            ((delegate* unmanaged<IntPtr, nint, void>)Marshal.ReadIntPtr(handler, 16))(handler, policy);
+    }
+
+    private static bool OwnUrl(string url)
+        => url.StartsWith("https://brain-bar.invalid/", StringComparison.Ordinal) || url.StartsWith("https://brain-side.invalid/", StringComparison.Ordinal)
+           || url is "about:blank" or "about:srcdoc";
 }

@@ -152,6 +152,7 @@ internal static unsafe partial class Gtk
     [LibraryImport(LibGtk)] internal static partial void gtk_clipboard_set_image(IntPtr clipboard, IntPtr pixbuf);
     [LibraryImport(LibGtk)] internal static partial void gtk_clipboard_store(IntPtr clipboard);
     [LibraryImport(LibGtk)] internal static partial void gtk_clipboard_clear(IntPtr clipboard);
+    [LibraryImport(LibGtk)] internal static partial int gtk_clipboard_wait_is_target_available(IntPtr clipboard, IntPtr target);
 
     // ---- GDK ----
     [LibraryImport(LibGdk, StringMarshalling = StringMarshalling.Utf8)] internal static partial IntPtr gdk_atom_intern(string name, int onlyIfExists);

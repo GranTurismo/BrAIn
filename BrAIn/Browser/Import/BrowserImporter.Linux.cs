@@ -341,9 +341,8 @@ public static partial class BrowserImporter
             }
             catch { /* fall through to the temp dir */ }
         }
-        var tmp = Path.Combine(Path.GetTempPath(), name);
-        Directory.CreateDirectory(tmp, Private);
-        return tmp;
+        // a shared /tmp: a new folder with a random name, made atomically and 0700 (mkdtemp), never one someone else made first
+        return Directory.CreateTempSubdirectory("brain-imp-").FullName;
     }
 
     /// <summary>True when libsqlite3 handled the query (the result — or the failure, which is noted as a

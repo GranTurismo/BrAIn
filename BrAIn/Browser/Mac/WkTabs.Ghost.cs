@@ -93,6 +93,7 @@ internal static partial class WkTabs
     /// WebKit's default persistent store. Cookie imports always go here, never into a private tab's store.</summary>
     internal static IntPtr NormalDataStore()
     {
+        if (ProfileStore != IntPtr.Zero) return ProfileStore;
         var cfg = _boot == IntPtr.Zero ? IntPtr.Zero : ObjC.Send(_boot, ObjC.Sel("configuration"));
         var ds = cfg == IntPtr.Zero ? IntPtr.Zero : ObjC.Send(cfg, ObjC.Sel("websiteDataStore"));
         if (ds != IntPtr.Zero && ObjC.SendBoolRet(ds, ObjC.Sel("isPersistent")) != 0) return ds;
@@ -110,8 +111,7 @@ internal static partial class WkTabs
         ObjC.Send(ds, ObjC.Sel("retain"));
         _ghostStore = ds;
 
-        var cfg = ObjC.Send(_boot, ObjC.Sel("configuration"));
-        var real = cfg == IntPtr.Zero ? IntPtr.Zero : ObjC.Send(cfg, ObjC.Sel("websiteDataStore"));
+        var real = NormalDataStore(); // this profile's store
         var src = real == IntPtr.Zero ? IntPtr.Zero : ObjC.Send(real, ObjC.Sel("httpCookieStore"));
         var dst = ObjC.Send(ds, ObjC.Sel("httpCookieStore"));
         if (src == IntPtr.Zero || dst == IntPtr.Zero) return Task.CompletedTask; // the store works, it just starts empty

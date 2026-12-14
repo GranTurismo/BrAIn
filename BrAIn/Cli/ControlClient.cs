@@ -20,14 +20,29 @@ internal static class ControlClient
         path ??= ControlPaths.Socket();
         if (!File.Exists(path)) return null;
         var s = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-        try { s.Connect(new UnixDomainSocketEndPoint(path)); return s; }
+        try { s.Connect(new UnixDomainSocketEndPoint(path)); }
         catch { s.Dispose(); return null; }
+        // Nothing is sent before the other end is known to be a BrAIn run by this same account: the socket can live in a
+        // shared folder (ControlPaths.FallbackDir), where another account could put a listener of its own at that name.
+        var peer = Posix.PeerUid(s);
+        if (peer is { } uid && uid == Posix.geteuid()) return s;
+        s.Dispose();
+        if (!_warnedForeign)
+        {
+            _warnedForeign = true;
+            Console.Error.WriteLine(peer is null
+                ? $"brain: cannot tell which account listens on {path}: not using it"
+                : $"brain: {path} is run by another account (uid {peer}): not using it");
+        }
+        return null;
     }
 
+    private static bool _warnedForeign;
+
     /// <summary>One request line, one JSON line back. Null when no browser answers.</summary>
-    internal static JsonElement? Ask(string request, TimeSpan? timeout = null)
+    internal static JsonElement? Ask(string request, TimeSpan? timeout = null, string? path = null)
     {
-        using var s = TryConnect();
+        using var s = TryConnect(path);
         if (s is null) return null;
         s.ReceiveTimeout = (int)(timeout ?? TimeSpan.FromSeconds(10)).TotalMilliseconds;
         using var ns = new NetworkStream(s);

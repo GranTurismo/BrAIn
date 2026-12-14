@@ -2,6 +2,113 @@
 
 All notable changes to BrAIn. Releases and installers: https://github.com/GranTurismo/BrAIn/releases
 
+## 1.15.0 — 2026-12-14
+
+**Scope:** **every platform** (macOS, Windows, Linux). Extra profiles on macOS need macOS 14 (Sonoma) or newer. Windows
+was not run; it is compile-checked only.
+
+### Added
+- **Profiles.** Each profile is a separate you, with its own:
+  - sign-ins, cookies and saved passwords;
+  - history, bookmarks and session;
+  - site scripts and camera/mic choices;
+  - settings (search engine, toolbar, shortcuts) and colour.
+- Each profile opens in a window of its own, and several can be open at once. Make, rename, recolour and delete them on
+  **about:profiles** (⋮ → Profile → Manage profiles…). Switch with the round button next to the Agent sparkle.
+- The window title names the profile, and the toolbar and BrAIn's pages take its colour. On macOS the Dock icon shows
+  its name.
+- What you had before becomes the main profile, **Personal**. Nothing moves.
+- Command line: `brain profiles` lists them, and any command takes `--profile <name>`
+  (`brain --profile Work open example.com`). `BrAIn --profile Work` opens that profile's window.
+- AI apps connected with **Connect your AI** use the main profile. Another profile's new tab page says so; to let an AI
+  drive that profile, give it `BrAIn --profile <name> mcp`.
+- **Updating with several profiles open:** the window that installs the update closes the others first (they keep their
+  tabs) and opens them all again afterwards. If one won't close, the update waits and says which.
+
+### Changed
+- **More room for tabs.** The toolbar's extras take less space, so more tabs fit beside the address bar (at 1280
+  px wide with full control on: all 8 test tabs instead of 3):
+  - Full control is a small red ⚠ badge with the time left (∞ when always on); its tooltip and the red line along the
+    toolbar still say what it means.
+  - The Agent button is just its sparkle; its dot still shows when an agent is working.
+  - The Ghost pill shows the ghost and *Logged out* / *Logged in*, without the word Ghost.
+  - The address bar rests at 300 px instead of 380 (it still widens over the tabs while you type), and the toolbar
+    buttons are a little narrower.
+
+### Security
+A whole-code security review, fixed without adding any new questions: hard limits and hiding instead.
+
+**Web pages and BrAIn**
+- A web page can no longer send BrAIn commands by replacing a built-in JavaScript function, or by posing as one of
+  BrAIn's own pages (`data:` pages no longer count as BrAIn's). BrAIn's pages are recognised by a secret mark that
+  changes every launch.
+- Each BrAIn page can use only its own commands: the history page can't touch passwords, the new tab page can't change
+  site scripts.
+- A page can't open `javascript:`, `data:` or local `file:` addresses through BrAIn.
+- A page can't use the clipboard, Rewind or the flow recorder through BrAIn without a real click or key press from you.
+- The toolbar and side panel can't be navigated away to another page (macOS and Linux).
+- Linux: web pages can no longer read the clipboard without asking.
+- DevTools scripts run in their own tab only.
+- Rewind's timeline is drawn inside the page, so a page now gets only its own site's snapshots, not other sites you
+  visited in that tab.
+- A page's icon address can't make BrAIn fetch from your computer or local network (router pages, local services). A
+  local site's own icon still shows.
+- Console messages and network entries stay with the tab they came from. A private tab's never show up in another
+  tab's DevTools or in an agent's general list.
+
+**AI agents**
+- Agents see a page the way you do. Text hidden from people (white on white, zero size, off screen, see-through,
+  clipped away) is left out of what they read, so it can't steer them.
+- Visible text on a page that is written to an AI ("ignore your previous instructions…") is passed on with a warning
+  that it comes from the page, not from you.
+- Password fields always show as hidden to agents.
+- An agent can't approve its own work: turning on a site script, approving a flow or a site API, and revealing or
+  deleting a saved password all need your own click. An agent's click or a page's script is refused, and the page says
+  why. Agents can still read and use every other BrAIn page.
+- Credential files of AI apps and developer tools (Codex, Gemini, Claude, GitHub CLI, Terraform, Cargo, Vault…) and
+  macOS's cookie and WebKit folders are added to the files agents can never read.
+- Every spelling of a `file:` address is checked.
+- A tab that ends up showing a protected file (through a link or a script) can't be read by any tool.
+- A local web page can read only the files in its own folder, and nothing at all when it sits directly in your home
+  folder.
+- Agent-run flows follow the same rules as the agent itself.
+- Ask mode:
+  - Return, Space and key combinations ending in Enter count as a press.
+  - A long button label no longer skips the question.
+  - `userscript_run` is judged like `browser_evaluate`.
+  - Button labels in German, French, Spanish, Italian, Portuguese, Turkish and Polish count too (English, Russian and
+    Georgian already did).
+  - An agent's script can't click, or submit a form through, a pay / delete / send / confirm button. It is told to use
+    `browser_click`, where you are asked as before.
+- Script errors reach the agent with their message on macOS and Linux (they arrived as a stack trace or a generic error).
+- HAR files an agent exports hide tokens, cookies and passwords. A private tab's network log is never written to
+  disk.
+- Secret-looking address parameters (`code`, `sig`, `token`, `X-Amz-Signature`…) are hidden in network lists.
+- Script results and revealed secrets are no longer kept in the activity log on disk.
+- Script errors a page reports for a site script are marked as the page's own text for agents.
+- `browser_clipboard` refuses to read a password: one copied from BrAIn's password list, or one a password manager
+  marked secret.
+
+**Saved passwords**
+- **Copy password** is now done by BrAIn itself after Touch ID or your system password.
+- The copy is marked secret, so clipboard history apps and Universal Clipboard skip it.
+- It is cleared after 90 seconds, unless you copied something else since.
+
+**Your computer**
+- Temporary files, update downloads and screenshots go to a private folder of yours, not the shared `/tmp`.
+- An update is checked again right before it is installed.
+- The `brain` command checks that its socket belongs to you before talking to it.
+- Terminal output from pages can't carry terminal control codes.
+- Downloads are marked as downloaded (macOS quarantine).
+- "Show in Finder" / "Show in folder" can't be tricked by a file name.
+- Logs keep only the site of an address, and nothing for private tabs.
+- Linux: camera/mic answers are remembered per site and per private-or-not.
+- A sign-in pop-up opened from a private tab stays private: links it opens become private tabs, and camera/mic answers
+  given in it aren't remembered.
+- A sign-in prompt from another site embedded in the page is cancelled.
+- The Ollama default is `127.0.0.1`.
+- Backups of AI app configs are readable only by you.
+
 ## 1.14.0 — 2026-12-14
 
 **Scope:** **every platform** (macOS, Windows, Linux).

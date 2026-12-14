@@ -115,12 +115,14 @@ public sealed partial class BrowserController
     }
 
     /// <summary>Writes the tab's recorded requests as a .har file in Downloads (and lists it on the downloads shelf).</summary>
-    public async Task<(string Path, int Count)?> SaveHarAsync(BrowserTab tab, string? path = null)
+    /// <param name="redact">Hide tokens, cookies and passwords in the file (an agent's export unless the user agreed to show them).</param>
+    public async Task<(string Path, int Count)?> SaveHarAsync(BrowserTab tab, string? path = null, bool redact = false)
     {
         var entries = NetworkFor(tab);
         if (entries.Count == 0) return null;
         var host = Uri.TryCreate(tab.LastUrl, UriKind.Absolute, out var u) && u.Host.Length > 0 ? u.Host : "page";
         var json = BuildHar(entries, tab.LastUrl ?? "", tab.LastTitle);
+        if (redact) json = Mcp.NetRedact.Har(json);
         if (path is null)
         {
             var item = Downloads.Begin(tab.LastUrl);

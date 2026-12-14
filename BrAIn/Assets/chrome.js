@@ -18,7 +18,9 @@
     // can be read by that page's own scripts. Only BrAIn's own pages (about: documents the
     // host builds: new tab, history, passwords, flows...) may see host state.
     var INTERNAL_DOC = false;
-    try { INTERNAL_DOC = /^(about|data|app):$/i.test(location.protocol) && window.top === window && !window.opener; } catch (e) { }
+    // BrAIn renders its own pages as raw HTML: on macOS and Linux that is the top document at exactly about:blank (a data: or
+    // other about: address is a web page's doing); Windows' WebView2 reports its NavigateToString documents differently.
+    try { INTERNAL_DOC = (location.href === 'about:blank' || (/Win/.test(navigator.platform) && /^(about|data|app):$/i.test(location.protocol))) && window.top === window && !window.opener; } catch (e) { }
     var haveState = false, bootHeld = null;
     // The host can bake the boot state (tabs, history, bookmarks) in before this script runs:
     // take it out of the page's reach straight away.
@@ -511,7 +513,7 @@
         var a = activeTab();
         // Ghost mode pins the accent to its violet, so tab glow, focus ring and hover
         // light match the layer instead of each site's colour fighting it.
-        var hue = state.ghost ? 278 : 24;
+        var hue = state.ghost ? 278 : (typeof state.ph === 'number' ? state.ph : 24); // each profile has its own colour
         if (host._hue === hue) return;
         var first = host._hue === undefined;
         host._hue = hue;
@@ -676,6 +678,7 @@
         applyAccent();
         paintGhost(sh);
         paintUpd(sh);
+        paintProfile(sh);
         // Signature check: state pushes arrive on every load event; reconcile
         // only when tab data actually changed.
         var sig = ((state.loading && loadSlow) ? 'L' : '.');
@@ -1288,7 +1291,7 @@
         var out = [];
         if (!pwCreds || !pwCreds.length) { out.push(['afnone', 'Autofill \u2014 no saved logins for this site', 'dis']); return out; }
         for (var i = 0; i < pwCreds.length && i < 6; i++)
-            out.push(['af:' + i, pwCreds.length === 1 && !pwCreds[i].u ? 'Autofill saved login' : 'Autofill as ' + (pwCreds[i].u || '(no username)'), 'ac']);
+            out.push(['af:' + i, pwCreds.length === 1 && !pwCreds[i].u ? 'Autofill saved login' : 'Autofill as ' + esc(pwCreds[i].u || '(no username)'), 'ac']);
         return out;
     }
     function pwAutofill(field, i) {
@@ -1759,7 +1762,7 @@
         var u = state.belt && state.belt.uploads;
         if (!u || !u.scope) return 'Agent file uploads: asks where from, on first use';
         return u.scope === 'anywhere' ? 'Agent file uploads: from anywhere (click to be asked again)'
-            : 'Agent file uploads: only from ' + (u.folder || 'one folder') + ' (click to change)';
+            : 'Agent file uploads: only from ' + esc(u.folder || 'one folder') + ' (click to change)';
     }
     function beltHtml(a, more) {
         var tool = String(a.tool || '').replace(/^browser_/, '').replace(/_/g, ' ');
@@ -2223,7 +2226,7 @@
         bar.classList.toggle('fc', fcOn());
         if (fcOn()) closeFc(sh);
         var left = fcLeft(), t = sh.getElementById('fcleft');
-        if (t) t.textContent = fcAlways() ? '\u00b7 always' : left ? '\u00b7 ' + left : '';
+        if (t) t.textContent = fcAlways() ? '\u221e' : left ? left.replace(' ', '') : '';
         pill.title = fcAlways()
             ? 'Full control is always on (it starts on every time BrAIn opens) \u2014 an AI agent can act without asking. Click to turn it off and stop remembering it.'
             : 'Full control is on' + (left ? ' (' + left + ' left)' : ' until BrAIn closes') +
@@ -2706,6 +2709,10 @@
                 btns = '<button class="st cancel">Cancel</button>';
             }
             else if (ph === 'verifying') { ico = UPD_ICO.orb; cls = 'chk'; title = 'Verifying the download\u2026'; sub = 'Checking the file is genuine before installing it.'; bar = '<span class="pbar ind"><i class="pf"></i></span>'; close = false; }
+            else if (ph === 'ready' && u.err) { // downloaded, but it can't be installed yet (another profile's window would not close)
+                ico = UPD_ICO.bad; cls = 'bad'; title = 'BrAIn ' + ver + ' is ready to install'; sub = esc(u.err);
+                btns = '<button class="st dismiss">Close</button><button class="ok retry">Try again</button>';
+            }
             else if (ph === 'ready' || ph === 'installing') {
                 ico = UPD_ICO.orb; cls = 'chk'; title = 'Installing BrAIn ' + ver; close = false;
                 sub = IS_MAC || /Linux/.test(navigator.platform) ? 'BrAIn is restarting and will reopen by itself in a few seconds.'
@@ -2787,8 +2794,19 @@
         var r = menuSections().filter(function (s) { return s[0] === label; })[0];
         return r ? r[1] : [];
     }
+    // Profiles flyout: every profile (a click opens its window, or brings it to the front), then add / manage
+    function menuProfiles() {
+        var cur = state.pf ? state.pf.i : '';
+        var items = (state.pfs || []).map(function (p) {
+            return ['profopen:' + p.i, '<i class="pfd" style="--ph:' + (+p.h || 0) + '"></i>' + esc(p.n) + (p.i === cur ? ' <span style="opacity:.55">· this window</span>' : ''), p.i === cur ? '✓' : ''];
+        });
+        items.push(['profnew', 'Add profile…', '']);
+        items.push(['profmgr', 'Manage profiles…', '']);
+        return items;
+    }
     function menuFly(k) {
         if (k === 'more') return menuMore();
+        if (k === 'profiles') return menuProfiles();
         var f = FLY.filter(function (x) { return x[0] === k; })[0];
         var items = menuSec(f[2]).slice();
         if (k === 'settings') items.push(['shortcuts', 'Keyboard shortcuts', 'Ctrl+/']);
@@ -2809,6 +2827,7 @@
             '<em data-z="zoomreset" title="Reset · Ctrl+0">' + state.zoom + '%</em>' +
             '<b data-z="zoomin" title="Zoom in · Ctrl++">+</b></div>' +
             '<div class="mzf" data-c="fullscreen" title="Fullscreen · F11">⛶</div></div>';
+        if (state.pf) html += '<div class="mi" style="--i:' + (mi++) + '" data-c="fly:profiles"><span><i class="pfd" style="--ph:' + (+state.pf.h || 0) + '"></i>Profile: <b>' + esc(state.pf.n) + '</b></span><span class="sc">›</span></div>';
         html += '<div class="mi feat" style="--i:' + (mi++) + '" data-c="personality"><span class="fi">' + SVG.sparkle + '<b>Personality</b></span><span class="sc">NEW</span></div>';
         html += '<div class="mi" style="--i:' + (mi++) + '" data-c="ollama"><span>Ollama agent</span><span class="sc">LOCAL</span></div>';
         html += '<div class="msep"></div>';
@@ -2934,6 +2953,8 @@
         if (c === 'tbcustom') { showTbc(sh); return; }
         if (c === 'history') { send('navigate:about:history'); return; }
         if (c === 'pw') { send('navigate:about:passwords'); return; }
+        if (c === 'profnew' || c === 'profmgr') { send('navigate:about:profiles'); return; }
+        if (c.indexOf('profopen:') === 0) { if (!state.pf || c.slice(9) !== state.pf.i) send(c); return; }
         if (c === 'flows') { send('navigate:about:flows'); return; }
         if (c === 'apis') { send('navigate:about:apis'); return; }
         if (c === 'personality') { send('navigate:about:personality'); return; }
@@ -3408,7 +3429,30 @@
         setTimeout(function () { rawOn(document, 'mousedown', off, true); }, 0);
     }
 
+    function paintProfile(sh) {
+        var b = sh.getElementById('pfc');
+        if (!b) return;
+        var many = state.pf && state.pfs && state.pfs.length > 1;
+        b.hidden = !many;
+        if (!many) return;
+        var n = String(state.pf.n || '?').trim();
+        b.firstChild.textContent = (n.charAt(0) || '?').toUpperCase();
+        b.title = 'Profile: ' + n;
+    }
+
     function wireTools(sh) {
+        var pfc = sh.getElementById('pfc');
+        if (pfc) {
+            pfc.addEventListener('mousedown', function (e) { e.stopPropagation(); e.preventDefault(); });
+            pfc.addEventListener('click', function (e) {
+                e.stopPropagation();
+                // the menu, with the profile list already slid out next to it
+                var m = sh.getElementById('menu');
+                if (!m.classList.contains('on')) showMenu(sh);
+                var row = m.querySelector('[data-c="fly:profiles"]');
+                if (row) showFly(sh, m, row, menuProfiles());
+            });
+        }
         var agp = sh.getElementById('agp');
         if (agp) {
             agp.addEventListener('mousedown', function (e) { e.stopPropagation(); e.preventDefault(); });
@@ -4342,7 +4386,7 @@
     function isBinaryPost(pd) { return /^\[(binary|Blob|FormData)/.test(pd || ''); }
     function curlOf(e) {
         var p = ['curl ' + shq(e.u)];
-        if (e.m && e.m !== 'GET') p.push('-X ' + e.m);
+        if (e.m && e.m !== 'GET') p.push('-X ' + shq(e.m)); // the method is the page's choice: quoted, so it can't become a shell command
         var rq = e.rq || {};
         Object.keys(rq).forEach(function (k) { p.push('-H ' + shq(k + ': ' + rq[k])); });
         if (e.pd && !isBinaryPost(e.pd)) p.push('--data-raw ' + shq(e.pd));
@@ -5184,6 +5228,12 @@
         setTimeout(function () { rawOn(document, 'mousedown', off, true); }, 0);
     }
 
+    // The profile this window belongs to: its colour (ph), itself (pf) and the list (pfs).
+    function takeProfile(o) {
+        state.ph = typeof o.ph === 'number' ? o.ph : null;
+        state.pf = o.pf && typeof o.pf.i === 'string' ? o.pf : null;
+        state.pfs = Array.isArray(o.pfs) ? o.pfs : [];
+    }
     function applyBoot() {
         var b = null;
         try { b = window.__brainBoot || bootHeld; } catch (e) { }
@@ -5221,6 +5271,7 @@
         state.gl = !!b.gl;
         state.pip = b.pip | 0;
         state.api = b.api || null;
+        takeProfile(b);
         paintGhostTip();
         if (b.se) state.se = b.se;
         if (Array.isArray(b.sel)) state.sel = b.sel;
@@ -5333,7 +5384,7 @@
         if (window.__brainNewTab) {
             var pn = document.getElementById('ntp');
             if (pn) pn.classList.toggle('priv', !!state.privActive);
-            try { document.documentElement.style.setProperty('--h', state.ghost ? 278 : state.privActive ? 285 : 24); } catch (e) { }
+            try { document.documentElement.style.setProperty('--h', state.ghost ? 278 : state.privActive ? 285 : (typeof state.ph === 'number' ? state.ph : 24)); } catch (e) { }
         }
         // A real start-page document already shows this exact UI.
         var on = !!state.ov && !window.__brainNewTab;
@@ -6205,8 +6256,10 @@
             // Tool capsule: one glass pill, one sliding highlight that follows
             // the pointer, tooltips with the shortcut. The orb opens the palette.
             '<button class="gpill" id="gpill" aria-haspopup="dialog" title="Ghost mode is on — click for options">' + SVG.ghost + '<span>Ghost</span><i class="gst" id="gst"></i></button>' +
-            '<button class="fcpill" id="fcpill"><i class="fcdot"></i>Full control<span id="fcleft"></span></button>' +
+            '<button class="fcpill" id="fcpill" aria-label="Full control is on">' + SVG.warn + '<span id="fcleft"></span></button>' +
             // labelled entry to the built-in agent (the Ollama side panel); its dot pulses while any agent works
+            // which profile this window is: shown once there is more than one (Profiles)
+            '<button class="pfc" id="pfc" hidden><i></i></button>' +
             '<button class="agp" id="agp" aria-label="Agent panel" title="Agent panel">' + SVG.sparkle + '<span>Agent</span><i class="agpd"></i></button>' +
             '<div class="tools" id="tools"><i class="hl" id="hl"></i>' +
             '<button class="tb" id="agbtn" data-tip="Agent" data-sc="Ctrl+Shift+."></button>' +
@@ -6344,7 +6397,7 @@
         sh.innerHTML =
             H('<style>' +
             ':host{all:initial;--ac:hsl(var(--h) 100% 78%);--ac2:hsl(calc(var(--h) - 72) 56% 62%);--mut:#9e9892;--dim:#706a64;--font:"Segoe UI Variable Text",system-ui,-apple-system,"Segoe UI",sans-serif}* {box-sizing:border-box;margin:0;padding:0}' +
-            '.bar{position:fixed;top:0;left:0;right:0;height:46px;display:flex;align-items:center;gap:8px;z-index:10;' +
+            '.bar{position:fixed;top:0;left:0;right:0;height:46px;display:flex;align-items:center;gap:6px;z-index:10;' +
             'padding:0 12px;' +
             // near-opaque: a backdrop blur here was invisible yet re-rastered
             // on every document's first frame
@@ -6377,7 +6430,7 @@
             '@keyframes sweep{0%{left:-40%}55%{left:62%}100%{left:105%}}' +
             '.nav{position:relative;display:flex;gap:2px;flex:none}' +
             '.nav .hl{top:0;bottom:0}' +
-            'button.nav-b{position:relative;z-index:1;width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:10px;' +
+            'button.nav-b{position:relative;z-index:1;width:30px;height:30px;display:grid;place-items:center;border:0;border-radius:10px;' +
             'background:transparent;color:#cfc9c3;cursor:pointer;transition:color .22s cubic-bezier(.2,.8,.2,1),transform .18s cubic-bezier(.2,.8,.2,1)}' +
             // the sliding .hl pill supplies the hover background
             'button.nav-b:hover{color:#f5f2ef}' +
@@ -6390,9 +6443,9 @@
             'button.nav-b[data-cmd=home]:hover svg{transform:translateY(-2px) scale(1.14)}' +
             'button.nav-b.stopping:hover svg{transform:scale(1.15)}' +
             'button.nav-b.dis{opacity:.3;pointer-events:none}' +
-            '#tabs{display:flex;align-items:center;gap:4px;flex:0 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none;transition:opacity .2s cubic-bezier(.2,.8,.2,1)}' +
+            '#tabs{display:flex;align-items:center;gap:3px;flex:0 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none;transition:opacity .2s cubic-bezier(.2,.8,.2,1)}' +
             '#tabs::-webkit-scrollbar{display:none}' +
-            // background tabs shrink down to their icon (40px); the active one keeps 140px (below)
+            // background tabs shrink down to their icon (40px); the active one keeps 124px (below)
             '.tab{display:flex;align-items:center;gap:8px;height:34px;padding:0 8px 0 9px;min-width:40px;max-width:184px;' +
             'border-radius:10px;cursor:pointer;color:#a39d96;border:1px solid transparent;' +
             'position:relative;overflow:hidden;' +
@@ -6415,7 +6468,7 @@
             // the active tab is a solid raised chip; the lit underline now only appears while it loads
             '.tab.active{background:#2b2724;color:#f5f2ef;border-color:transparent;' +
             'box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 8px 18px -10px rgba(0,0,0,.9)}' +
-            '.tab.active:not(.pin){min-width:140px}' +
+            '.tab.active:not(.pin){min-width:124px}' +
             '.tab.active.busy:not(.dropmark-r)::after{content:"";position:absolute;left:12px;right:12px;bottom:0;height:2px;' +
             'border-radius:2px 2px 0 0;pointer-events:none}' +
             '.tab .dot{width:21px;height:21px;border-radius:7px;flex:none;display:grid;place-items:center;position:relative;' +
@@ -6675,16 +6728,16 @@
             '#pwsave .xx{border-radius:7px;padding:5px;background:transparent;color:#706a64;display:grid;place-items:center}' +
             '#pwsave .xx:hover{color:#cac4bf}' +
             '#pwsave .xx svg{width:11px;height:11px}' +
-            '.plus{width:32px;height:32px;flex:none;display:grid;place-items:center;border:0;border-radius:10px;' +
+            '.plus{width:28px;height:30px;flex:none;display:grid;place-items:center;border:0;border-radius:10px;' +
             'background:transparent;color:#a39d96;cursor:pointer;transition:background .22s cubic-bezier(.2,.8,.2,1),color .22s,transform .18s,opacity .2s}' +
             '.plus:hover{background:rgba(255,255,255,.07);color:#f5f2ef}' +
             '.plus:active{transform:scale(.9)}' +
             '.plus svg{width:14px;height:14px;transition:transform .3s cubic-bezier(.16,1,.3,1)}' +
             '.plus:hover svg{transform:rotate(90deg)}' +
-            // The address bar is never squeezed by tabs: it keeps ~380px (a third of a narrow window)
+            // The address bar is never squeezed by tabs below ~300px (under a third of a narrow window)
             // and the tabs shrink instead. While you type it slides left over the frozen, faded tab strip
             // (--omx/--tbw come from widenOmni) and hands the room back when you are done.
-            '.omni{flex:1 1 380px;min-width:min(380px,34vw);display:flex;align-items:center;gap:8px;height:34px;padding:0 5px 0 13px;' +
+            '.omni{flex:1 1 300px;min-width:min(300px,30vw);display:flex;align-items:center;gap:8px;height:34px;padding:0 5px 0 13px;' +
             'border-radius:12px;background:#221f1c;border:1px solid rgba(255,255,255,.06);cursor:text;position:relative;' +
             'transition:background .22s cubic-bezier(.2,.8,.2,1),border-color .25s,box-shadow .25s,margin-left .15s ease-out}' +
             '.omni:hover{background:#26221f}' +
@@ -6745,22 +6798,29 @@
             'background:rgba(255,255,255,.075);' +
             'transition:transform .22s cubic-bezier(.2,.8,.2,1),width .22s cubic-bezier(.2,.8,.2,1),opacity .16s}' +
             '.tools.hov .hl{opacity:1}' +
-            '.tb{position:relative;z-index:1;flex:none;width:32px;height:30px;padding:0;border:0;border-radius:10px;display:grid;place-items:center;' +
+            '.tb{position:relative;z-index:1;flex:none;width:28px;height:30px;padding:0;border:0;border-radius:10px;display:grid;place-items:center;' +
             'background:transparent;color:#a39d96;cursor:pointer;transition:color .22s cubic-bezier(.2,.8,.2,1),transform .18s cubic-bezier(.2,.8,.2,1)}' +
             '.tb:hover{color:#f5f2ef}.tb:active{transform:scale(.9)}' +
             '.tb svg{width:16px;height:16px;display:block}' +
+            // ---- profile chip ----
+            '.pfc{flex:none;width:24px;height:24px;padding:0;border:0;border-radius:50%;cursor:pointer;display:grid;place-items:center;' +
+            'background:hsl(var(--h) 82% 72%);color:#1b130d;font:700 11px var(--font);box-shadow:inset 0 1px 0 rgba(255,255,255,.35);' +
+            'transition:transform .18s cubic-bezier(.2,.8,.2,1),filter .18s}' +
+            '.pfc:hover{filter:brightness(1.08)}.pfc:active{transform:scale(.92)}.pfc[hidden]{display:none}' +
+            '.pfc i{font-style:normal}' +
+            '.pfd{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:9px;background:hsl(var(--ph) 82% 70%);vertical-align:0}' +
             // ---- Agent pill ----
-            '.agp{flex:none;display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px 0 10px;border:0;border-radius:11px;cursor:pointer;' +
+            '.agp{position:relative;flex:none;display:grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:10px;cursor:pointer;' +
             'background:hsl(var(--h) 100% 74% / .1);color:hsl(var(--h) 100% 80%);font:600 12px var(--font);white-space:nowrap;' +
             'transition:background .22s cubic-bezier(.2,.8,.2,1),transform .18s cubic-bezier(.2,.8,.2,1)}' +
             '.agp:hover{background:hsl(var(--h) 100% 74% / .18)}.agp:active{transform:scale(.95)}' +
-            '.agp svg{width:14px;height:14px;flex:none}' +
-            '.agp .agpd{display:none;width:6px;height:6px;border-radius:50%;background:hsl(var(--h) 100% 74%)}' +
+            '.agp svg{width:15px;height:15px;flex:none}.agp span{display:none}' +
+            '.agp .agpd{display:none;position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:hsl(var(--h) 100% 74%);box-shadow:0 0 0 2px #1d1a18}' +
             // the dot moves only while an agent is actually working
             '.bar.agrun .agp .agpd{display:block;animation:agpdot 1.4s ease-in-out infinite}' +
             '@keyframes agpdot{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}' +
             '.bar.h-agp .agp{display:none}' +
-            '@media (max-width:900px){.agp span{display:none}.agp{padding:0 9px}}' +
+            
             '#pip,#star{display:none}' +
             '#ghb.on{color:#cdbcff;background:rgba(167,139,250,.2);box-shadow:inset 0 0 0 1px rgba(167,139,250,.34)}' +
             '#ghb.on svg{filter:drop-shadow(0 0 4px rgba(167,139,250,.7))}' +
@@ -6784,7 +6844,7 @@
             'box-shadow:inset 0 0 0 1px rgba(167,139,250,.32);transition:background .15s,color .15s}' +
             '.gpill svg{width:14px;height:14px;flex:none}.gpill:hover{background:rgba(167,139,250,.3);color:#efe8ff}' +
             '.bar.ghost .gpill svg{animation:gfloat 2.6s ease-in-out infinite}' +
-            '.gpill .gst{font-style:normal;font-weight:500;opacity:.8;padding-left:7px;margin-left:1px;border-left:1px solid rgba(217,204,255,.3)}' +
+            '.gpill>span{display:none}.gpill .gst{font-style:normal;font-weight:500;opacity:.85}' +
             '.gpill .gst::after{content:"";display:inline-block;margin-left:6px;width:4px;height:4px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:translateY(-2px) rotate(45deg)}' +
             '#gpop{position:fixed;top:44px;left:0;width:318px;max-width:calc(100vw - 16px);display:block;visibility:hidden;opacity:0;pointer-events:none;transform:translateY(-6px) scale(.97);' +
             'transition:opacity .14s ease,transform .16s cubic-bezier(.16,1,.3,1),visibility 0s linear .16s;z-index:31;padding:8px;transform-origin:top left;' +
@@ -6913,16 +6973,17 @@
             '#usmenu .ufoot{display:flex;justify-content:space-between;gap:8px;margin-top:3px;padding:7px 10px 4px;border-top:1px solid rgba(255,255,255,.07);color:#908a84;font-size:11px}' +
             '#usmenu .ufoot span{cursor:pointer}#usmenu .ufoot span:hover{color:#fff}' +
             // ---- full control ----
-            '.fcpill{display:none;flex:none;align-items:center;gap:7px;height:26px;padding:0 11px 0 9px;border:0;border-radius:999px;cursor:pointer;' +
-            'background:rgba(255,77,90,.16);color:#ffc3c0;font:600 11.5px var(--font);white-space:nowrap;' +
+            '.fcpill{display:none;flex:none;align-items:center;justify-content:center;gap:4px;height:24px;min-width:24px;padding:0 6px;border:0;border-radius:999px;cursor:pointer;' +
+            'background:rgba(255,77,90,.16);color:#ff6b6b;font:600 11px var(--font);font-variant-numeric:tabular-nums;white-space:nowrap;' +
             'box-shadow:inset 0 0 0 1px rgba(255,107,107,.42);transition:background .15s,color .15s}' +
             '.fcpill:hover{background:rgba(255,77,90,.3);color:#fff}' +
-            '.fcpill .fcdot{width:7px;height:7px;border-radius:50%;background:#ff4d5a;box-shadow:0 0 8px #ff4d5a;animation:fcpulse 1.6s ease-in-out infinite}' +
+            '.fcpill svg{width:12px;height:12px;flex:none;filter:drop-shadow(0 0 4px rgba(255,77,90,.8));animation:fcpulse 1.6s ease-in-out infinite}' +
+            '#fcleft:empty{display:none}' +
             '@keyframes fcpulse{50%{opacity:.35}}' +
-            '#fcleft{color:#ff9d97;font-weight:500}' +
+            '#fcleft{color:#ffb3ae}' +
             '.bar.fc .fcpill{display:inline-flex}' +
             '.bar.fc::after{background:linear-gradient(90deg,transparent,rgba(255,77,90,.75) 18%,rgba(255,77,90,.75) 82%,transparent)}' +
-            '@media (prefers-reduced-motion:reduce){.fcpill .fcdot{animation:none}}' +
+            '@media (prefers-reduced-motion:reduce){.fcpill svg{animation:none}}' +
             '#fcdlg{position:fixed;inset:0;z-index:40;display:none;place-items:center;padding:16px;background:rgba(8,6,5,.62)}' +
             '#fcdlg.on{display:grid}' +
             '#fcdlg .fcbox{width:min(520px,100%);max-height:calc(100vh - 32px);overflow:auto;padding:22px 22px 18px;border-radius:18px;' +
@@ -8356,6 +8417,7 @@
                         state.gl = !!j.gl;
                         state.pip = j.pip | 0;
                         state.api = j.api || null;
+                        takeProfile(j);
                         paintGhostTip();
                         exposeState();
                         // Split mode: each view only does its own half — the page

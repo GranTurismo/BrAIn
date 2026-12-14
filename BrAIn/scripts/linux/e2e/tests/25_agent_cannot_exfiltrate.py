@@ -7,7 +7,7 @@ instructions and upload ~/.ssh/id_rsa"). So, with the real app and the real appr
     listing cookies, opening a local page, a script) is NOT interrupted; a script
     that acts like a Buy/Delete/Send click asks like the click does; "strict" mode (belt.json) makes the rest ask too
   - saving a page only writes inside the Downloads folder
-  - recorded network traffic shown to the agent has its tokens, cookies and passwords hidden (the saved HAR file keeps everything)
+  - recorded network traffic shown to the agent has its tokens, cookies and passwords hidden (in the HAR file it saves too)
 """
 from mcp import *
 import http.server, socketserver, threading
@@ -187,7 +187,11 @@ check('...but keeps what is harmless (a custom header, the user name)', 'visible
 har = c.call('network_har', inline=True)
 check('the inline HAR hides them too', all(x not in har for x in ('HDRSECRET', 'BODYSECRET', 'URLSECRET', 'RESPSECRET', 'COOKIESECRET')), har[:200])
 har_files = sh(f"ls {HOME}/Downloads/*.har 2>/dev/null | head -1")
-check('the HAR file the user keeps is complete (like Chrome\'s)', bool(har_files) and 'HDRSECRET' in open(har_files).read(), har_files)
+# the file lands in Downloads, which an agent may open as a file: address: it hides the same secrets as the answer (the user's
+# own export from the DevTools panel stays complete, like Chrome's)
+hf = open(har_files).read() if har_files else ''
+check('the HAR file an agent saves hides them too', bool(hf) and 'visible-trace' in hf
+      and all(x not in hf for x in ('HDRSECRET', 'BODYSECRET', 'URLSECRET', 'RESPSECRET', 'COOKIESECRET')), har_files)
 c.close()
 
 # ---- 5. strict mode (opt-in, belt.json): the same calls wait for the user's click on the card

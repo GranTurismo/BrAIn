@@ -72,7 +72,11 @@ internal static unsafe class LinuxEngine
         GLib.SetBool(s, "enable-mediasource", true);
         GLib.SetBool(s, "enable-media-capabilities", true);
         GLib.SetBool(s, "enable-mock-capture-devices", false);
-        GLib.SetBool(s, "javascript-can-access-clipboard", true);     // copy buttons (execCommand) keep working
+        // Off for web pages: in WebKitGTK this one switch also allows DOM paste, so any site could read the clipboard silently
+        // (execCommand('paste'), navigator.clipboard.read* without the clipboard question). Copy and cut still work from a click
+        // or key press (a user gesture), which is what copy buttons do. BrAIn's own toolbar and side panel keep it as it was
+        // (their copy actions; they never show web content).
+        GLib.SetBool(s, "javascript-can-access-clipboard", !pageView);
         GLib.SetBool(s, "enable-smooth-scrolling", true);
         GLib.SetBool(s, "enable-page-cache", true);
         GLib.SetBool(s, "enable-fullscreen", true);                   // element.requestFullscreen

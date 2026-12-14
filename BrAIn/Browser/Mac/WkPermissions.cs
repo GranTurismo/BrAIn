@@ -89,7 +89,8 @@ internal static unsafe partial class WkPermissions
                 var allow = Ask(host.Length > 0 ? host : "This page", type, canRemember, out var remembered);
                 decision = allow ? Grant : Deny;
                 if (remembered && site is not null) SitePermissions.Set(site, allow, kinds);
-                Log?.Invoke($"camera/microphone for {site ?? host}: asked, {(allow ? "allowed" : "refused")}{(remembered ? " and remembered" : "")}");
+                // the site is named for normal tabs only: a private or Ghost tab leaves no trace in the log
+                if (!priv) Log?.Invoke($"camera/microphone for {site ?? host}: asked, {(allow ? "allowed" : "refused")}{(remembered ? " and remembered" : "")}");
             }
             catch (Exception ex) { Log?.Invoke("camera/microphone question failed: " + ex.Message); decision = Deny; }
 

@@ -17,7 +17,18 @@ namespace BrAIn.Mcp;
 /// </summary>
 public sealed class OllamaAgent
 {
-    public const string DefaultUrl = "http://localhost:11434";
+    // 127.0.0.1, not localhost: "localhost" also resolves to ::1, a port any other local account may hold while Ollama only
+    // listens on 127.0.0.1 — that account would then receive the page text and answer as the model.
+    public const string DefaultUrl = "http://127.0.0.1:11434";
+
+    /// <summary>The default of earlier versions, still in saved settings: it means <see cref="DefaultUrl"/>.</summary>
+    private const string OldDefaultUrl = "http://localhost:11434";
+
+    private static string Normalize(string url)
+    {
+        url = url.Trim().TrimEnd('/');
+        return url.Equals(OldDefaultUrl, StringComparison.OrdinalIgnoreCase) ? DefaultUrl : url;
+    }
 
     /// <summary>A small, well-described set: local models pick tools badly when offered all ~40.</summary>
     private static readonly string[] ToolNames =
@@ -65,6 +76,7 @@ public sealed class OllamaAgent
         _cfgPath = Path.Combine(storeDir, "ollama.json");
         try { if (File.Exists(_cfgPath)) _cfg = JsonSerializer.Deserialize<Config>(File.ReadAllText(_cfgPath), Json) ?? new(); }
         catch { /* corrupt file: start from defaults */ }
+        _cfg.Url = string.IsNullOrWhiteSpace(_cfg.Url) ? DefaultUrl : Normalize(_cfg.Url);
     }
 
     public Config Current => _cfg;
@@ -72,7 +84,7 @@ public sealed class OllamaAgent
 
     public void SetConfig(string? url, string? model, int? numCtx)
     {
-        if (!string.IsNullOrWhiteSpace(url)) _cfg.Url = url.Trim().TrimEnd('/');
+        if (!string.IsNullOrWhiteSpace(url)) _cfg.Url = Normalize(url);
         if (model is not null) _cfg.Model = model.Trim();
         if (numCtx is >= 2048 and <= 262144) _cfg.NumCtx = numCtx.Value;
         try { File.WriteAllText(_cfgPath, JsonSerializer.Serialize(_cfg, Json)); }
@@ -95,7 +107,6 @@ public sealed class OllamaAgent
             candidates.Add(env);
         }
         candidates.Add(DefaultUrl);
-        candidates.Add("http://127.0.0.1:11434");
 
         string? firstErr = null;
         foreach (var url in candidates.Distinct(StringComparer.OrdinalIgnoreCase))

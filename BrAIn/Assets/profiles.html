@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Profiles — BrAIn</title>
+<script>
+  // Served via LoadRawString — flags itself so the host maps the tab to about:profiles
+  // instead of the literal about:blank that location.href reports.
+  window.__brainProfiles = 1;
+  // Snapshot baked in by the host; live updates arrive as b:104 pushes that chrome.js
+  // forwards to us via the 'brain-msg' document event (host: BrowserController.Profiles.cs).
+  window.__brainProfData = __BRAIN_PROF_JSON__;
+</script>
+<style>
+/*@THEME*/
+  body { padding: 84px 24px 90px; }
+  .wrap { max-width: 760px; }
+  .head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 10px; }
+  .logo { font-size: 30px; flex: none; }
+  .head h1 { font-size: 20px; font-weight: 600; color: #ece6e0; letter-spacing: -.01em; }
+  .sub { font-size: 13.5px; margin-bottom: 26px; max-width: 620px; }
+
+  #note { min-height: 22px; margin: -8px 0 14px; font-size: 13px; color: #6bd49a; transition: opacity .2s; }
+  #note.err { color: #f0b35c; }
+  #note:empty { opacity: 0; }
+
+  .row {
+    display: flex; align-items: center; gap: 16px; padding: 14px 16px; border-radius: 16px; position: relative;
+    background: var(--glass); border: 1px solid rgba(255,255,255,.06); margin-bottom: 10px; transition: background .15s, border-color .15s;
+  }
+  .row:hover { background: var(--glass-hi); }
+  .row.cur { border-color: hsl(var(--rh) 70% 66% / .35); }
+  .av {
+    width: 42px; height: 42px; flex: none; border-radius: 13px; display: grid; place-items: center;
+    font-size: 17px; font-weight: 700; color: #1b130d; background: hsl(var(--rh) 82% 72%);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 8px 22px -10px hsl(var(--rh) 80% 60% / .7);
+  }
+  .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+  .nm { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .nm b { font-size: 15px; font-weight: 600; color: #f6f1ec; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tag { flex: none; font-size: 10.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; padding: 2px 7px; border-radius: 6px;
+    color: #a9a29b; background: rgba(255,255,255,.07); }
+  .tag.here { color: #1b130d; background: hsl(var(--rh) 82% 72%); }
+  .tag.open { color: #6bd49a; background: rgba(107,212,154,.12); }
+  .nm input {
+    flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 9px; outline: none; font: 600 14px var(--font); color: #f9f6f3;
+    background: rgba(0,0,0,.25); border: 1px solid hsl(var(--h) 100% 74% / .5); box-shadow: 0 0 0 3px hsl(var(--h) 100% 74% / .12);
+  }
+  .sw { display: flex; gap: 7px; }
+  .sw i {
+    width: 16px; height: 16px; border-radius: 50%; cursor: pointer; background: hsl(var(--c) 82% 70%); flex: none;
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); transition: transform .12s, box-shadow .12s;
+  }
+  .sw i:hover { transform: scale(1.15); }
+  .sw i.on { box-shadow: 0 0 0 2px #171310, 0 0 0 4px hsl(var(--c) 82% 70%); }
+  .acts { display: flex; gap: 6px; flex: none; }
+  .b {
+    height: 32px; padding: 0 14px; border-radius: 10px; border: 0; cursor: pointer; font: 600 12.5px var(--font);
+    color: #ddd6cf; background: rgba(255,255,255,.07); transition: background .12s, color .12s, transform .1s;
+  }
+  .b:hover { background: rgba(255,255,255,.12); color: #fff; }
+  .b:active { transform: scale(.96); }
+  .b.pri { color: #1b130d; background: hsl(var(--h) 100% 74%); }
+  .b.pri:hover { background: hsl(var(--h) 100% 80%); }
+  .b.del:hover { background: rgba(232,17,35,.2); color: #ffb4b9; }
+  .b.dang { color: #fff; background: #c8323c; }
+  .b.dang:hover { background: #dc3b46; }
+  .b[disabled] { opacity: .4; cursor: default; pointer-events: none; }
+  .confirm { flex: 1; min-width: 0; font-size: 13px; color: #e6ddd5; line-height: 1.5; }
+  .confirm small { display: block; color: #9a928b; font-size: 12px; }
+
+  .new { margin-top: 30px; padding: 18px; border-radius: 18px; border: 1px dashed rgba(255,255,255,.13); }
+  .new h3 { font-size: 13px; font-weight: 600; color: #cfc8c1; margin-bottom: 12px; }
+  .new .line { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  #nn {
+    flex: 1; min-width: 200px; height: 40px; padding: 0 14px; border-radius: 12px; outline: none; font: 14px var(--font); color: #f9f6f3;
+    background: var(--glass); border: 1px solid rgba(255,255,255,.09); transition: border-color .15s, box-shadow .2s;
+  }
+  #nn:focus { border-color: hsl(var(--h) 100% 74% / .55); box-shadow: 0 0 0 4px hsl(var(--h) 100% 74% / .13); }
+  #nn::placeholder { color: #746d67; }
+  .new .sw i { width: 20px; height: 20px; }
+  .new .hint { margin-top: 12px; font-size: 12px; color: #8a827b; line-height: 1.6; }
+  .old { color: #d6a35a; font-size: 13px; }
+  .foot { margin-top: 44px; text-align: center; color: #635d57; font-size: 12.5px; line-height: 1.8; }
+  .foot a { color: var(--mut); }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="head"><span class="logo">BrAIn</span><h1>Profiles</h1></div>
+    <p class="sub">Each profile is a separate you: its own sign-ins and cookies, saved passwords, history, bookmarks, site scripts,
+      settings and colour. Every profile opens in a window of its own, and they can be open at the same time.</p>
+    <div id="note"></div>
+    <div id="list"></div>
+    <div class="new" id="new">
+      <h3>New profile</h3>
+      <div class="line">
+        <input id="nn" maxlength="40" placeholder="Name, e.g. Work" autocomplete="off" spellcheck="false" />
+        <div class="sw" id="nsw"></div>
+        <button class="b pri" id="nb" type="button">Create and open</button>
+      </div>
+      <div class="hint">It starts empty: no sign-ins, passwords, history or scripts. AI apps connected with <b>Connect your AI</b>
+        use your main profile.</div>
+    </div>
+    <div class="foot">Internal page &middot; <a href="#" id="back">&larr; Back to new tab</a></div>
+  </div>
+<script>
+  var data = window.__brainProfData || { list: [], hues: [] };
+  var editing = '', confirming = '', newHue = null;
+  var $ = function (id) { return document.getElementById(id); };
+  function send(cmd) {
+    try { window.external && window.external.sendMessage('brain:' + cmd); } catch (e) { }
+  }
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
+  function initial(n) { var c = String(n || '?').trim().charAt(0); return esc(c ? c.toUpperCase() : '?'); }
+  function swatches(cur, id) {
+    return (data.hues || []).map(function (h) {
+      return '<i data-h="' + h + '"' + (id ? ' data-i="' + esc(id) + '"' : '') + ' style="--c:' + h + '" class="' + (h === cur ? 'on' : '') + '" title="Colour"></i>';
+    }).join('');
+  }
+  function note(text, isErr) { var n = $('note'); n.className = isErr ? 'err' : ''; n.textContent = text || ''; }
+
+  function render() {
+    var cur = (data.list || []).filter(function (p) { return p.cur; })[0];
+    if (cur) document.documentElement.style.setProperty('--h', cur.hue);
+    $('list').innerHTML = (data.list || []).map(function (p) {
+      var head = '<div class="av">' + initial(p.name) + '</div>';
+      if (confirming === p.id) {
+        return '<div class="row" style="--rh:' + p.hue + '">' + head +
+          '<div class="confirm">Delete <b>' + esc(p.name) + '</b> and everything in it?' +
+          '<small>Its sign-ins, saved passwords, history, bookmarks, site scripts and settings are deleted from this computer.</small></div>' +
+          '<div class="acts"><button class="b" data-a="nodel" type="button">Cancel</button>' +
+          '<button class="b dang" data-a="yesdel" data-i="' + esc(p.id) + '" type="button">Delete</button></div></div>';
+      }
+      var tags = (p.main ? '<span class="tag">Main</span>' : '') +
+        (p.cur ? '<span class="tag here">This window</span>' : p.open ? '<span class="tag open">Open</span>' : '');
+      var name = editing === p.id
+        ? '<input id="ren" data-i="' + esc(p.id) + '" maxlength="40" value="' + esc(p.name) + '" />'
+        : '<b>' + esc(p.name) + '</b>' + tags;
+      var canDel = !p.main && !p.cur && !p.open;
+      var delTip = p.main ? 'The main profile can\'t be deleted' : p.cur ? 'Open another profile to delete this one' : p.open ? 'Close its window first' : 'Delete this profile';
+      return '<div class="row' + (p.cur ? ' cur' : '') + '" style="--rh:' + p.hue + '">' + head +
+        '<div class="info"><div class="nm">' + name + '</div><div class="sw">' + swatches(p.hue, p.id) + '</div></div>' +
+        '<div class="acts">' +
+        (p.cur ? '' : '<button class="b pri" data-a="open" data-i="' + esc(p.id) + '" type="button">' + (p.open ? 'Switch to' : 'Open') + '</button>') +
+        '<button class="b" data-a="ren" data-i="' + esc(p.id) + '" type="button">Rename</button>' +
+        '<button class="b del" data-a="del" data-i="' + esc(p.id) + '" type="button" title="' + delTip + '"' + (canDel ? '' : ' disabled') + '>Delete</button>' +
+        '</div></div>';
+    }).join('');
+    if (data.supported === false) {
+      $('new').innerHTML = '<div class="old">Profiles need macOS 14 (Sonoma) or newer: older versions can\'t keep a second set of sign-ins.</div>';
+    } else {
+      if (newHue === null) {
+        var used = (data.list || []).map(function (p) { return p.hue; });
+        newHue = (data.hues || []).filter(function (h) { return used.indexOf(h) < 0; })[0];
+        if (newHue === undefined) newHue = (data.hues || [24])[0];
+      }
+      $('nsw').innerHTML = swatches(newHue, '');
+    }
+    var r = $('ren');
+    if (r && document.activeElement !== r) { r.focus(); r.select(); }
+  }
+
+  function saveRename(input) {
+    var id = input.getAttribute('data-i'), v = input.value.trim();
+    editing = '';
+    var p = (data.list || []).filter(function (x) { return x.id === id; })[0];
+    // shown at once (the host's answer confirms it, or puts the old name back with the reason)
+    if (v && p && v !== p.name) { send('profset:' + JSON.stringify({ i: id, n: v })); p.name = v; }
+    render();
+  }
+
+  $('list').addEventListener('click', function (e) {
+    if (!e.isTrusted) return;
+    var sw = e.target.closest('.sw i');
+    if (sw) {
+      var si = sw.getAttribute('data-i'), sh = +sw.getAttribute('data-h');
+      send('profset:' + JSON.stringify({ i: si, h: sh }));
+      (data.list || []).forEach(function (x) { if (x.id === si) x.hue = sh; });
+      render();
+      return;
+    }
+    var b = e.target.closest('[data-a]');
+    if (!b || b.disabled) return;
+    var a = b.getAttribute('data-a'), id = b.getAttribute('data-i');
+    if (a === 'open') { note(''); send('profopen:' + id); }
+    else if (a === 'ren') { editing = id; confirming = ''; render(); }
+    else if (a === 'del') { confirming = id; editing = ''; render(); }
+    else if (a === 'nodel') { confirming = ''; render(); }
+    else if (a === 'yesdel') { confirming = ''; send('profdel:' + id); }
+  });
+  $('list').addEventListener('keydown', function (e) {
+    if (e.target.id !== 'ren') return;
+    if (e.key === 'Enter') { e.preventDefault(); saveRename(e.target); }
+    else if (e.key === 'Escape') { editing = ''; render(); }
+  });
+  $('list').addEventListener('focusout', function (e) { if (e.target.id === 'ren' && editing) saveRename(e.target); });
+
+  $('new').addEventListener('click', function (e) {
+    if (!e.isTrusted) return;
+    var sw = e.target.closest('.sw i');
+    if (sw) { newHue = +sw.getAttribute('data-h'); render(); }
+  });
+  function create() {
+    var n = $('nn').value.trim();
+    if (!n) { note('Give the profile a name.', true); $('nn').focus(); return; }
+    $('nb').disabled = true;
+    send('profadd:' + JSON.stringify({ n: n, h: newHue }));
+  }
+  $('nb').addEventListener('click', function (e) { if (e.isTrusted) create(); });
+  $('nn').addEventListener('keydown', function (e) { if (e.isTrusted && e.key === 'Enter') { e.preventDefault(); create(); } });
+  $('back').addEventListener('click', function (e) { e.preventDefault(); send('navigate:about:newtab'); });
+
+  document.addEventListener('brain-msg', function (e) {
+    var j = e.detail;
+    if (!j || j.b !== 104) return;
+    data = j;
+    $('nb').disabled = false;
+    if (j.ok) { $('nn').value = ''; newHue = null; }
+    if (j.err) note(j.err, true); else if (j.msg) note(j.msg, false);
+    render();
+    // a window that is opening answers a moment later
+    if (j.msg && !j.err) setTimeout(function () { send('profget'); }, 2500);
+  });
+  // other windows open and close meanwhile: ask again when this page is looked at
+  window.addEventListener('focus', function () { send('profget'); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) send('profget'); });
+  render();
+</script>
+</body>
+</html>

@@ -325,7 +325,7 @@
   var running = false, connected = null, sending = false, stick = true, hasMsgs = false;
   var models = [], bannerKey = null;
 
-  $('url').value = D.url || 'http://localhost:11434';
+  $('url').value = D.url || 'http://127.0.0.1:11434';
   $('ctx').value = D.numCtx || 16384;
   fillModels([], D.model || '');
 

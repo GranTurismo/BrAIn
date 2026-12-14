@@ -80,6 +80,7 @@ internal static unsafe partial class LinuxPopup
             var related = WebKit.webkit_web_view_new_with_related_view(view);
             if (related == IntPtr.Zero) { OnNewTab?.Invoke(view, url); return IntPtr.Zero; }
             GLib.g_object_ref_sink(related);
+            PopupLineage.Add(related, view, LinuxTabs.IsPrivate(view)); // links and camera/mic answers in it follow its tab
             var token = GLib.Stash(new Pending { Opener = view, Url = url });
             GLib.Connect(related, "ready-to-show", (delegate* unmanaged[Cdecl]<IntPtr, IntPtr, void>)&OnReadyToShow, token);
             LinuxDownloads.Connect(related);
@@ -113,6 +114,7 @@ internal static unsafe partial class LinuxPopup
                 // Everything else becomes a normal browser tab.
                 var url = GLib.Str(WebKit.webkit_web_view_get_uri(popup)) ?? p?.Url ?? "";
                 WebKit.webkit_web_view_stop_loading(popup);
+                PopupLineage.Remove(popup);
                 GLib.g_object_unref(popup);
                 if (url.Length > 0) OnNewTab?.Invoke(p?.Opener ?? IntPtr.Zero, url);
                 return;
@@ -163,6 +165,7 @@ internal static unsafe partial class LinuxPopup
         try
         {
             IntPtr win;
+            PopupLineage.Remove(popup);
             lock (_windowOf) { if (!_windowOf.Remove(popup, out win)) return; }
             if (win != IntPtr.Zero) Gtk.gtk_widget_destroy(win);
         }
@@ -179,7 +182,7 @@ internal static unsafe partial class LinuxPopup
             lock (_windowOf)
             {
                 _headerOf.Remove(win);
-                foreach (var kv in _windowOf.Where(kv => kv.Value == win).ToList()) _windowOf.Remove(kv.Key);
+                foreach (var kv in _windowOf.Where(kv => kv.Value == win).ToList()) { _windowOf.Remove(kv.Key); PopupLineage.Remove(kv.Key); }
             }
             var main = LinuxWindow.Window;
             if (main != IntPtr.Zero) GLib.RunOnMainLoop(() => LinuxWindow.Activate(main));

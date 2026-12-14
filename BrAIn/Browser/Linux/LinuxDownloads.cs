@@ -62,7 +62,7 @@ internal static unsafe class LinuxDownloads
             // is NOT a file — let WebKit handle it as a normal page load.
             var download = forAttach || (!canShow && mime is not null && !isHtml);
             if (download || !canShow)
-                DiagLog($"response {(download ? "DOWNLOAD" : "kept-as-page")} mime={mime ?? "?"} canShow={canShow} attach={forAttach} url={GLib.Str(WebKit.webkit_uri_response_get_uri(resp))}");
+                DiagLog(view, $"response {(download ? "DOWNLOAD" : "kept-as-page")} mime={mime ?? "?"} canShow={canShow} attach={forAttach} site={Downloads.LogSite(GLib.Str(WebKit.webkit_uri_response_get_uri(resp)))}");
             if (!download) return 0;
             WebKit.webkit_policy_decision_download(decision);
             return 1;
@@ -80,11 +80,14 @@ internal static unsafe class LinuxDownloads
     }
 
     /// <summary>Appends a line to download-decisions.log in the app data folder (only written when a response is
-    /// turned into a download, or an HTML page is rescued from becoming one) so odd downloads can be diagnosed.</summary>
-    private static void DiagLog(string line)
+    /// turned into a download, or an HTML page is rescued from becoming one) so odd downloads can be diagnosed.
+    /// Lines name at most the site (<see cref="Downloads.LogSite"/>), never a path or query, and a private or Ghost tab
+    /// (<paramref name="view"/>) leaves no line at all, here or on stderr.</summary>
+    private static void DiagLog(IntPtr view, string line)
     {
         try
         {
+            if (view != IntPtr.Zero && LinuxTabs.IsPrivate(view)) return;
             var dir = _ctl?.StoreDir;
             Console.Error.WriteLine("[BrAIn] " + line);
             if (string.IsNullOrEmpty(dir)) return;
@@ -102,7 +105,7 @@ internal static unsafe class LinuxDownloads
     {
         try
         {
-            DiagLog($"web content process terminated (reason {reason}) — reloading");
+            DiagLog(view, $"web content process terminated (reason {reason}) — reloading");
             WebKit.webkit_web_view_reload(view);
         }
         catch { }
@@ -119,7 +122,7 @@ internal static unsafe class LinuxDownloads
             var msg = error == IntPtr.Zero ? "" : GLib.Str(Marshal.ReadIntPtr(error, 8)) ?? "";
             var url = GLib.Str(failingUri) ?? "";
             if (code == 302) return 0; // WEBKIT_NETWORK_ERROR_CANCELLED: a newer navigation replaced it — normal
-            DiagLog($"navigation failed (event {loadEvent}) code={code} \"{msg}\" url={url}");
+            DiagLog(view, $"navigation failed (event {loadEvent}) code={code} \"{msg}\" site={Downloads.LogSite(url)}");
             // An interrupted load on the FIRST navigation after launch can leave the view blank until the user
             // reloads. Re-issue a failed http(s) load once.
             if (loadEvent == WebKit.LoadStarted && code == 299 /* WEBKIT_NETWORK_ERROR_FAILED */ &&
@@ -128,7 +131,7 @@ internal static unsafe class LinuxDownloads
                 var now = Environment.TickCount64;
                 if (_retryUrl == url && now - _retryAt < 15000) return 0; // already retried
                 _retryUrl = url; _retryAt = now;
-                DiagLog("retrying interrupted load once: " + url);
+                DiagLog(view, "retrying interrupted load once: " + Downloads.LogSite(url));
                 LoadLater.Run(_ctl, view, url);
             }
         }

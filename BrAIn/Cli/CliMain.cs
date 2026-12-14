@@ -1,3 +1,4 @@
+using BrAIn.Browser;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -17,7 +18,7 @@ internal static class CliMain
     [
         "help", "start", "stop", "status", "open", "new", "back", "forward", "reload", "read", "text", "html", "snap", "find",
         "click", "dblclick", "hover", "type", "key", "select", "check", "uncheck", "scroll", "wait", "shot", "tabs", "tab", "close",
-        "eval", "cookies", "url", "upload", "downloads", "view", "mcp", "tools", "call",
+        "eval", "cookies", "url", "upload", "downloads", "view", "mcp", "tools", "call", "profiles",
     ];
 
     internal static bool IsCommand(string[] args) => args.Length > 0 && Commands.Contains(args[0]);
@@ -53,6 +54,7 @@ internal static class CliMain
                     }
                 case "stop": return ControlClient.Stop();
                 case "status": return Status();
+                case "profiles": return ListProfiles();
                 case "view": return View.Viewer.Run(a);
                 case "mcp": return Bridge();
             }
@@ -73,7 +75,7 @@ internal static class CliMain
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or JsonException)
         {
-            Console.Error.WriteLine("brain " + cmd + ": " + ex.Message);
+            Console.Error.WriteLine("brain " + cmd + ": " + TermSafe(ex.Message)); // (an MCP error can quote the page)
             return 1;
         }
     }
@@ -233,7 +235,7 @@ internal static class CliMain
             case "tools":
                 foreach (var (name, desc) in s.Tools().OrderBy(t => t.Name))
                 {
-                    var first = desc.Split('\n')[0];
+                    var first = TermSafe(desc.Split('\n')[0], false); // flow and site-API tools carry text written elsewhere
                     var cut = first.IndexOf(". ", StringComparison.Ordinal);
                     Console.WriteLine($"{name,-28} {(cut > 0 ? first[..(cut + 1)] : first)}");
                 }
@@ -259,8 +261,8 @@ internal static class CliMain
                     foreach (var (mime, data) in r.Images)
                     {
                         var ext = mime.Contains("jpeg") ? ".jpg" : ".png";
-                        var f = Path.Combine(Path.GetTempPath(), $"brain-{DateTime.Now:HHmmss}-{Guid.NewGuid().ToString("N")[..4]}{ext}");
-                        File.WriteAllBytes(f, data);
+                        var f = Path.Combine(PicturesDir(), $"brain-{DateTime.Now:HHmmss}-{Guid.NewGuid().ToString("N")[..4]}{ext}");
+                        Posix.WritePrivateFile(f, data);
                         Console.WriteLine($"(image saved to {f})");
                     }
                     return Print(r);
@@ -295,16 +297,63 @@ internal static class CliMain
         if (!quiet || failed)
         {
             var w = failed ? Console.Error : Console.Out;
-            w.Write(r.Text);
-            if (!r.Text.EndsWith('\n')) w.WriteLine();
+            var text = TermSafe(r.Text);   // page text: its control characters never reach the terminal
+            w.Write(text);
+            if (!text.EndsWith('\n')) w.WriteLine();
         }
         return failed ? 1 : 0;
     }
 
+    /// <summary>
+    /// Text from a page (titles, page text, tool answers) made safe to write to a terminal: control characters — ESC and with it
+    /// every escape sequence, BEL, backspace, carriage return, C1 codes like U+009B (a one-character CSI) — are dropped, so a
+    /// page cannot move the cursor, rewrite what is on screen, retitle the window, set the clipboard (OSC 52) or answer for the
+    /// user. Line breaks and tabs stay when <paramref name="keepLines"/>; otherwise they become spaces (one-line places).
+    /// </summary>
+    internal static string TermSafe(string? s, bool keepLines = true)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        static bool Unsafe(char c, bool lines) => (c < ' ' && !(lines && c is '\n' or '\t')) || c is >= '\u007f' and <= '\u009f';
+        var i = 0;
+        while (i < s.Length && !Unsafe(s[i], keepLines)) i++;
+        if (i == s.Length) return s;
+        var sb = new StringBuilder(s.Length);
+        sb.Append(s, 0, i);
+        for (; i < s.Length; i++)
+        {
+            var c = s[i];
+            if (!Unsafe(c, keepLines)) sb.Append(c);
+            else if (!keepLines && c is '\n' or '\t' or '\r') sb.Append(' ');   // (with lines kept, a CR is simply dropped)
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>Where pictures the terminal cannot show are saved: a folder only this user can open — macOS' private temporary
+    /// folder; on Linux $XDG_RUNTIME_DIR, else ~/.cache/BrAIn/shots (0700). Never a shared /tmp, where others could read them.</summary>
+    private static string PicturesDir()
+    {
+        var tried = new List<string>();
+        if (OperatingSystem.IsMacOS())
+        {
+            if (Posix.DarwinUserTempDir() is { } mine) tried.Add(mine);
+            tried.Add(Path.Combine(Path.GetTempPath(), $"brain-shots-{Posix.geteuid()}"));
+        }
+        else
+        {
+            var run = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
+            if (!string.IsNullOrEmpty(run) && Path.IsPathRooted(run) && Directory.Exists(run)) tried.Add(run);
+            tried.Add(Path.Combine(OsPaths.CacheHome(), "BrAIn", "shots"));
+        }
+        var why = "";
+        foreach (var dir in tried)
+            if (Posix.EnsurePrivateDir(dir.TrimEnd('/'), out why)) return dir;
+        throw new IOException($"no private folder to save the picture in ({tried[^1]}: {why})");
+    }
+
     private static int SaveTemp(byte[] png)
     {
-        var f = Path.Combine(Path.GetTempPath(), $"brain-shot-{DateTime.Now:yyyyMMdd-HHmmss}.png");
-        File.WriteAllBytes(f, png);
+        var f = Path.Combine(PicturesDir(), $"brain-shot-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..4]}.png");
+        Posix.WritePrivateFile(f, png);
         Console.WriteLine($"saved {f} ({png.Length / 1024} KB) — this terminal cannot show images; `brain view` can show the page");
         return 0;
     }
@@ -375,7 +424,7 @@ internal static class CliMain
     private static int PrintTabs(McpSession s)
     {
         foreach (var t in ParseTabs(s))
-            Console.WriteLine($"{(t.Active ? "*" : " ")}{t.N,3}  {(t.Flags.Length > 0 ? t.Flags + " " : "")}{t.Title}  {t.Url}");
+            Console.WriteLine($"{(t.Active ? "*" : " ")}{t.N,3}  {(t.Flags.Length > 0 ? t.Flags + " " : "")}{TermSafe(t.Title, false)}  {TermSafe(t.Url, false)}");
         return 0;
     }
 
@@ -442,6 +491,7 @@ internal static class CliMain
         ("start", "[--headless|--visible] [flags] [url]", "start BrAIn in the background (--headless: without a window, for view)"),
         ("stop", "", "close it"),
         ("status", "", "is it running, and its tabs"),
+        ("profiles", "", "the profiles; any command takes --profile <name> (default: the main profile)"),
         ("view", "", "the browser live in this terminal: mouse, keyboard, tabs, address bar (a BrAIn without a window)"),
         ("", "", "Pages"),
         ("open", "<url|words> [-n] [--private]", "go there (-n: in a new tab)"),
@@ -480,6 +530,19 @@ internal static class CliMain
         foreach (var (c, args, _) in HelpRows)
             if (c.Split(" / ").Contains(cmd)) return $"brain {cmd} {args}".TrimEnd();
         return "brain help";
+    }
+
+    /// <summary>`brain profiles`: every profile, the one commands go to, and which are open.</summary>
+    private static int ListProfiles()
+    {
+        var cur = Profiles.Current.Id;
+        foreach (var p in Profiles.List())
+        {
+            var open = Profiles.IsRunning(p.Id) is not null;
+            Console.WriteLine($"{(p.Id == cur ? "*" : " ")} {TermSafe(p.Name, false)}{(p.IsMain ? " (main)" : "")}{(open ? "  — open" : "")}");
+        }
+        Console.WriteLine("(* = where brain commands go; another one: brain --profile <name> …)");
+        return 0;
     }
 
     private static int Help(string? topic)

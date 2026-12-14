@@ -9,12 +9,17 @@ namespace BrAIn.Browser.Linux;
 /// <c>--grant-permissions</c> (unattended automation). Dialogs are non-blocking: the request is answered from
 /// the dialog's response signal, so the GTK main loop never nests.
 /// </summary>
-internal static unsafe class LinuxPrompts
+internal static unsafe partial class LinuxPrompts
 {
+    [System.Runtime.InteropServices.LibraryImport("libwebkit2gtk-4.1.so.0")]
+    private static partial int webkit_authentication_request_is_for_proxy(IntPtr r);
+
     /// <summary>--grant-permissions / BRAIN_GRANT_PERMISSIONS: allow everything without asking.</summary>
     internal static bool GrantAll;
 
-    private static readonly Dictionary<string, bool> _decided = new(StringComparer.OrdinalIgnoreCase); // "host|kind" → allowed
+    // "p|scheme://host:port|kind" → allowed, for this session. Private or not and the full origin are part of the key: an answer
+    // given in a normal tab never answers a private tab, nor another port or scheme of the same host.
+    private static readonly Dictionary<string, bool> _decided = new(StringComparer.OrdinalIgnoreCase);
 
     private sealed class Ask
     {
@@ -82,12 +87,20 @@ internal static unsafe class LinuxPrompts
             if (kind == Kind.Unknown) { WebKit.webkit_permission_request_deny(request); return 1; }
 
             var host = "This page";
+            var origin = "?";
             string? uri = null;
-            try { uri = GLib.Str(WebKit.webkit_web_view_get_uri(view)); var u = new Uri(uri ?? ""); if (u.Host.Length > 0) host = u.Host; } catch { }
-            var key = host + "|" + kind;
+            try
+            {
+                uri = GLib.Str(WebKit.webkit_web_view_get_uri(view));
+                var u = new Uri(uri ?? "");
+                if (u.Host.Length > 0) host = u.Host;
+                origin = u.Scheme + "://" + u.Host + ":" + u.Port;
+            }
+            catch { }
             // A site that was allowed before is not asked again — also after a restart. Private tabs never read or
             // write that list; a refusal is only remembered until BrAIn closes (so a mis-click is not forever).
             var priv = LinuxTabs.IsPrivate(view);
+            var key = (priv ? "p|" : "n|") + origin + "|" + kind;
             var site = priv ? null : SitePermissions.OriginOf(uri);
             var stored = site is null ? null : StoredKinds(kind).Select(k => SitePermissions.Get(site, k)).ToList();
             if (stored is { Count: > 0 } && stored.All(v => v == true)) { WebKit.webkit_permission_request_allow(request); return 1; }
@@ -170,9 +183,21 @@ internal static unsafe class LinuxPrompts
         {
             var scheme = WebKit.webkit_authentication_request_get_scheme(request);
             if (scheme is not (WebKit.AuthHttpBasic or WebKit.AuthHttpDigest or WebKit.AuthNtlm or WebKit.AuthNegotiate)) return 0;
-            var host = GLib.Str(WebKit.webkit_authentication_request_get_host(request)) ?? "this site";
+            var asker = GLib.Str(WebKit.webkit_authentication_request_get_host(request));
+            var host = asker ?? "this site";
             var realm = GLib.Str(WebKit.webkit_authentication_request_get_realm(request));
             var retry = WebKit.webkit_authentication_request_is_retry(request) != 0;
+            // Only the page's own server may ask. A question from another host comes from something the page pulls in (an image,
+            // a script, a frame): shown over the page it would pass for the page's own and hand that host the password, so it is
+            // cancelled, as Chrome does for cross-origin subresources. The view's address is the page being loaded (it follows a
+            // redirect before the new server is asked), so the page itself and proxies still ask.
+            Uri? page = null;
+            try { page = new Uri(GLib.Str(WebKit.webkit_web_view_get_uri(view)) ?? ""); } catch { }
+            if (page is { Host.Length: > 0 } && !string.IsNullOrEmpty(asker) && !SameHost(page, asker) && !IsForProxy(request))
+            {
+                WebKit.webkit_authentication_request_cancel(request);
+                return 1;
+            }
             GLib.g_object_ref(request);
 
             var dlg = NewDialog(view, "Sign in");
@@ -194,6 +219,21 @@ internal static unsafe class LinuxPrompts
             return 1;
         }
         catch { return 0; }
+    }
+
+    /// <summary>Is <paramref name="host"/> (as the engine names a server: IPv6 without brackets) the host of <paramref name="page"/>?</summary>
+    private static bool SameHost(Uri page, string host)
+    {
+        var h = host.Trim('[', ']');
+        return h.Equals(page.Host.Trim('[', ']'), StringComparison.OrdinalIgnoreCase)
+            || h.Equals(page.IdnHost.Trim('[', ']'), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>A proxy's question (its host is never the page's). An unknown answer counts as "a proxy": the question is shown.</summary>
+    private static bool IsForProxy(IntPtr request)
+    {
+        try { return webkit_authentication_request_is_for_proxy(request) != 0; }
+        catch { return true; }
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]

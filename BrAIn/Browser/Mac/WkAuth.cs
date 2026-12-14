@@ -120,6 +120,20 @@ internal static unsafe partial class WkAuth
             string? lastUser = null;
             var proposed = ObjC.Send(challenge, ObjC.Sel("proposedCredential"));
             if (proposed != IntPtr.Zero) lastUser = ObjC.NsStringToString(ObjC.Send(proposed, ObjC.Sel("user")));
+            var priv = webView != IntPtr.Zero && WkTabs.IsPrivateView(webView);
+
+            // Only the page's own server may ask. A question from another host comes from something the page pulls in (an image,
+            // a script, a frame): shown over the page it would pass for the page's own and hand that host the password, so it is
+            // cancelled, as Chrome does for cross-origin subresources. The view's address is the page being loaded (it follows a
+            // redirect before the new server is asked), so the page itself and proxies still ask.
+            var pageHost = PageHost(webView);
+            if (!proxy && !string.IsNullOrEmpty(pageHost) && host.Length > 0 && !pageHost.Trim('[', ']').Equals(host.Trim('[', ']'), StringComparison.OrdinalIgnoreCase))
+            {
+                answered = true;
+                Answer(handler, CancelChallenge, IntPtr.Zero);
+                if (!priv) Log?.Invoke($"http auth for {host}: cancelled, the page is on {pageHost}");
+                return;
+            }
 
             // a private tab's question never gets a normal tab's answer: the data store is part of the key
             var cfg = webView == IntPtr.Zero ? IntPtr.Zero : ObjC.Send(webView, ObjC.Sel("configuration"));
@@ -143,7 +157,8 @@ internal static unsafe partial class WkAuth
             if (_waiting.Remove(key, out var late))
                 foreach (var h in late) { Answer(h, disposition, cred); BlockRelease(h); }
             key = null;
-            Log?.Invoke($"http auth for {where}: {(disposition == UseCredential ? "signed in" : "cancelled")}{(failures > 0 ? $" (attempt {failures + 1})" : "")}");
+            // a private or Ghost tab leaves no trace in the log
+            if (!priv) Log?.Invoke($"http auth for {where}: {(disposition == UseCredential ? "signed in" : "cancelled")}{(failures > 0 ? $" (attempt {failures + 1})" : "")}");
         }
         catch (Exception ex)
         {
@@ -156,6 +171,14 @@ internal static unsafe partial class WkAuth
             }
             catch { }
         }
+    }
+
+    /// <summary>The host of the page the view shows or is loading (WKWebView.URL), null when it has none.</summary>
+    private static string? PageHost(IntPtr webView)
+    {
+        if (webView == IntPtr.Zero) return null;
+        var url = ObjC.Send(webView, ObjC.Sel("URL"));
+        return url == IntPtr.Zero ? null : ObjC.NsStringToString(ObjC.Send(url, ObjC.Sel("host")));
     }
 
     /// <summary>The question: a modal alert with a user-name field and a password field. True = sign in.</summary>

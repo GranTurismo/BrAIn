@@ -750,8 +750,28 @@ internal static partial class AiConnect
     {
         if (!wanted || !File.Exists(path)) return;
         var backup = path + ".before-brain";
-        if (File.Exists(backup)) return;
-        try { File.Copy(RealPath(path), backup); }
+        // These files can hold API keys: the copy is the user's alone (0600) whatever the original's mode, made new (never
+        // written through something already at that name). One left by an earlier version is tightened the same way.
+        if (File.Exists(backup))
+        {
+            try { if (!OperatingSystem.IsWindows() && new FileInfo(backup).LinkTarget is null) File.SetUnixFileMode(backup, UnixFileMode.UserRead | UnixFileMode.UserWrite); }
+            catch { }
+            return;
+        }
+        try
+        {
+            var opts = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+            if (!OperatingSystem.IsWindows()) opts.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using var src = new FileStream(RealPath(path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var dst = new FileStream(backup, opts);
+            try { src.CopyTo(dst); dst.Dispose(); }
+            catch
+            {
+                dst.Dispose();
+                try { File.Delete(backup); } catch { }   // a half-made copy must not count as the one-time backup
+                throw;
+            }
+        }
         catch (Exception ex) { BrowserController.Log($"ai connect: backup of {path}: {ex.Message}"); }
     }
 

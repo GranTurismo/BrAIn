@@ -305,6 +305,24 @@ internal static class ActivityRecorder
             }
             catch { /* locator is best effort */ }
 
+            var jsTab = ResolveTab(browser, args);
+
+            // A local file the agent may not read stays unreadable however the tab got there (a script's location change, a link on
+            // another local page): every tool that works on the tab is refused while it shows one.
+            if (jsTab is not null && !ActivityLog.OffPageTools.Contains(tool) && tool is not ("browser_navigate" or "browser_back" or "browser_close_tab")
+                && browser.DocUrlOf(jsTab) is { } du && du.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+                && PathGuard.Sensitive(du, browser.StoreDir) is { } fwhy)
+            {
+                var fmsg = PathGuard.Refusal(fwhy) + " Navigate this tab elsewhere (browser_navigate) to keep working in it.";
+                log.Add(new ActivityEntry
+                {
+                    Id = Guid.NewGuid().ToString("N")[..8],
+                    T = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    Tool = tool, Ok = false, Res = fmsg,
+                }, jsTab.IsPrivate);
+                return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = fmsg }] };
+            }
+
             // BrAIn's password page is off limits to agents: nothing on it may be read, clicked or scripted.
             var pwTab = ResolveTab(browser, args);
             if (ActivityLog.IsPasswordPage(pwTab?.LastUrl) && !ActivityLog.OffPageTools.Contains(tool))
@@ -401,7 +419,10 @@ internal static class ActivityRecorder
                     return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = udenied }] };
                 }
             }
-            if (!browser.FullControl && Seatbelt.ClassifySensitive(tool, args, browser.Belt.Strict) is { } sens)
+            // userscript_run runs a stored script right now: it is judged exactly like the same code given to browser_evaluate
+            var (cTool, cArgs) = tool.Equals("userscript_run", StringComparison.OrdinalIgnoreCase) && args["id"]?.ToString() is { Length: > 0 } usid
+                && browser.Scripts.Get(usid) is { } usc ? ("browser_evaluate", new JsonObject { ["script"] = usc.Js }) : (tool, args);
+            if (!browser.FullControl && Seatbelt.ClassifySensitive(cTool, cArgs, browser.Belt.Strict) is { } sens)
             {
                 var stab = ResolveTab(browser, args);
                 var shost = "";
@@ -430,7 +451,8 @@ internal static class ActivityRecorder
             string? error = null;
             try
             {
-                result = await next(ct);
+                // visible page text that addresses an AI agent ("ignore your previous instructions...") is flagged as the page's
+                result = PageText.Flag(await next(ct));
                 return result;
             }
             catch (Exception ex)
@@ -461,6 +483,10 @@ internal static class ActivityRecorder
                     Url = url,
                     Res = tool == "browser_cookies" ? "(cookie data not logged)"
                         : tool == "browser_clipboard" ? "(clipboard data not logged)"
+                        // secrets the user agreed to show the agent once are not kept on disk
+                        : args["revealSecrets"] is JsonValue rv && rv.TryGetValue<bool>(out var rvb) && rvb ? "(not logged: secrets were shown)"
+                        // a script's answer can be anything the page holds (tokens in storage, field values)
+                        : tool == "browser_evaluate" ? NetRedact.Body(text)
                         // the tool's answer echoes what it typed (brain.js fill returns the field's value): mask it there too
                         : masked && !string.IsNullOrEmpty(typedText) ? text.Replace(typedText, ActivityLog.MaskText, StringComparison.Ordinal)
                         : text,

@@ -251,6 +251,9 @@ public sealed class ProfileTools(BrowserController browser)
         switch (action.ToLowerInvariant())
         {
             case "read":
+                // a password the user copied (from BrAIn's password list or a password manager) is not the agent's to read
+                if (browser.ClipboardHoldsSecret())
+                    return Task.FromResult("BLOCKED: the clipboard holds a password (the app that copied it marked it secret), and agents can't read it. Ask the user to copy the text you need.");
                 var t = browser.ReadClipboard();
                 if (string.IsNullOrEmpty(t)) return Task.FromResult("(clipboard has no text)");
                 return Task.FromResult(t.Length > ClipboardReadCap ? t[..ClipboardReadCap] + $"\n… (truncated, {t.Length} chars)" : t);

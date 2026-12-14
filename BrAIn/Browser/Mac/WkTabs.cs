@@ -57,7 +57,9 @@ internal static partial class WkTabs
     /// <item>BrAIn's own scripts (brain.js, chrome.js) take a private handle from <c>window.__brainCap</c> at the very start, and the library bundle
     /// removes it again before any page script runs; messages sent through it carry the token.</item>
     /// <item>For a web page <c>window.external.sendMessage</c> only forwards the replies to scripts the host evaluated itself and the user-script
-    /// runner's status reports; everything else is ignored. BrAIn's own pages (about:*) get the full, authenticated sender.</item>
+    /// runner's status reports; everything else is ignored. BrAIn's own pages get the full, authenticated sender: they are rendered by the host
+    /// as raw HTML, so they are the top document at exactly about:blank (a data: or other about: address is a web page's doing); their
+    /// messages also carry the per-launch internal mark only host-rendered HTML holds, which is what the host actually checks.</item>
     /// <item><c>window.__brainPush</c> (what the host calls) is sealed: not writable, not configurable, and it feeds a callback only BrAIn's scripts
     /// can reach — a page can no longer wrap it to read what the host sends.</item>
     /// <item>The native postMessage is captured now, so a page that later replaces it, or reaches a pristine copy through an iframe, still has no token.</item>
@@ -66,11 +68,11 @@ internal static partial class WkTabs
         "(function(){if(window.__brainPush)return;var T='" + token + "',S=String,apply=Reflect.apply,H=null,P=null;" +
         "try{H=window.webkit.messageHandlers.brain;P=H.postMessage}catch(e){}" +
         "function raw(s){if(P){try{apply(P,H,[s])}catch(e){}}}" +
-        "var internal=false;try{internal=/^(about|data|app):$/i.test(location.protocol)&&window.top===window&&!window.opener}catch(e){}" +
+        "var internal=false;try{internal=location.href==='about:blank'&&window.top===window&&!window.opener}catch(e){}" +
         "var q=[],cb=null;" +
         "function recv(f){cb=f;var a=q;q=[];for(var i=0;i<a.length;i++){try{f(a[i])}catch(e){}}}" +
         "function push(o){if(cb){try{cb(o)}catch(e){}}else{q.push(o)}}" +
-        "function send(m){raw(T+'|'+S(m))}" +
+        "function send(m){var k='';if(internal){try{var x=window.__brainInt;if(typeof x==='string'&&x.length===32)k='#'+x+'|'}catch(e){}}raw(T+'|'+k+S(m))}" +
         "function reply(m){m=S(m);if(m.indexOf('{\"b\":1,')===0||m.indexOf('{\"b\": 1,')===0||m.indexOf('brain:usran:')===0||m.indexOf('brain:usrerr:')===0)raw(m)}" +
         "try{Object.defineProperty(window,'__brainCap',{value:{send:send,recv:recv},writable:true,configurable:true,enumerable:false})}catch(e){}" +
         "window.external=internal?{sendMessage:send,receiveMessage:recv}:{sendMessage:reply,receiveMessage:function(){}};" +
@@ -94,6 +96,10 @@ internal static partial class WkTabs
     private static IntPtr _privStore;
     private static IntPtr _boot;
 
+    /// <summary>The site-data store of this window's profile when it isn't the main one (WkProfileStore); zero: WebKit's default
+    /// store. Set once at startup, before the first tab.</summary>
+    internal static IntPtr ProfileStore;
+
     /// <summary>Message from a page view: (tab id, "brain:..." command or JSON envelope).</summary>
     internal static Action<Guid, string>? OnMessage;
 
@@ -113,7 +119,7 @@ internal static partial class WkTabs
     internal static bool Has(IntPtr view) => view != IntPtr.Zero && _views.ContainsKey(view);
 
     /// <summary>A private or Ghost view: it neither reads nor writes remembered site permissions.</summary>
-    internal static bool IsPrivateView(IntPtr view) => _views.TryGetValue(view, out var i) && i.Private;
+    internal static bool IsPrivateView(IntPtr view) => _views.TryGetValue(view, out var i) ? i.Private : PopupLineage.IsPrivate(view); // a pop-up: its tab's
 
     // ------------------------------------------------------------------ messages
 
@@ -233,6 +239,8 @@ internal static partial class WkTabs
             }
             if (_privStore != IntPtr.Zero) ObjC.Send(cfg, ObjC.Sel("setWebsiteDataStore:"), _privStore);
         }
+        else if (ProfileStore != IntPtr.Zero)
+            ObjC.Send(cfg, ObjC.Sel("setWebsiteDataStore:"), ProfileStore); // this profile's own sign-ins
 
         var wv = ObjC.SendRectObj(ObjC.Send(ObjC.GetClass("WKWebView"), ObjC.Sel("alloc")),
             ObjC.Sel("initWithFrame:configuration:"), PageFrame(content), cfg);
@@ -333,6 +341,13 @@ internal static partial class WkTabs
     {
         var prefs = ObjC.Send(cfg, ObjC.Sel("preferences"));
         if (prefs == IntPtr.Zero) return;
+        // A local HTML file is a page like any other: it must not read the other files around it with fetch/XHR (the bootstrap
+        // configuration this one copies may allow that). Pictures and style sheets next to it still load.
+        foreach (var name in new[] { "_setAllowFileAccessFromFileURLs:", "_setAllowUniversalAccessFromFileURLs:" })
+        {
+            var sel = ObjC.Sel(name);
+            if (ObjC.SendBool(prefs, ObjC.Sel("respondsToSelector:"), sel) != 0) ObjC.SendNInt(prefs, sel, 0);
+        }
         foreach (var name in new[] { "setElementFullscreenEnabled:", "_setFullScreenEnabled:" })
         {
             var sel = ObjC.Sel(name);
@@ -771,13 +786,30 @@ internal static partial class WkTabs
         return ObjC.Send(ObjC.GetClass("NSURL"), ObjC.Sel("URLWithString:"), ObjC.NsString(abs));
     }
 
+    private static bool FolderMayBeShared(string fileUrl)
+    {
+        try
+        {
+            var path = Mcp.PathGuard.Real(fileUrl);
+            var parent = Path.GetDirectoryName(path)?.TrimEnd('/') ?? "";
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('/');
+            if (parent.Length == 0 || parent.Count(c => c == '/') < 2) return false;           // "/", "/Users", "/tmp"...
+            if (parent.Equals(home, StringComparison.OrdinalIgnoreCase)) return false;
+            return Mcp.PathGuard.Sensitive(parent + "/x") is null;                             // a folder of secrets is never shared
+        }
+        catch { return false; }
+    }
+
     internal static void Load(IntPtr view, string url)
     {
         var nsUrl = NsUrl(url);
         if (nsUrl == IntPtr.Zero) return;
         if (url.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
         {
+            // The page may read its own folder (its pictures and style sheets) — but not when that folder is the home folder or a
+            // top-level one: a file saved straight into ~ would otherwise open all of ~ (~/.ssh included) to the page.
             var dir = ObjC.Send(nsUrl, ObjC.Sel("URLByDeletingLastPathComponent"));
+            if (!FolderMayBeShared(url)) dir = IntPtr.Zero;
             ObjC.Send(view, ObjC.Sel("loadFileURL:allowingReadAccessToURL:"), nsUrl, dir == IntPtr.Zero ? nsUrl : dir);
             return;
         }

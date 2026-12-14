@@ -35,6 +35,11 @@ internal static partial class WkDownloads
     [LibraryImport(LibObjC)]
     private static partial IntPtr class_getMethodImplementation(IntPtr cls, IntPtr sel);
 
+    [LibraryImport("/usr/lib/libSystem.B.dylib", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial nint getxattr(string path, string name, IntPtr value, nuint size, uint position, int options);
+    [LibraryImport("/usr/lib/libSystem.B.dylib", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int setxattr(string path, string name, byte[] value, nuint size, uint position, int options);
+
     // IMP signatures — (id self, SEL _cmd, ...args)
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void DecRespImp(IntPtr self, IntPtr sel, IntPtr wv, IntPtr resp, IntPtr handler);
@@ -207,7 +212,7 @@ internal static partial class WkDownloads
             // launch) is NOT a file — let WebKit handle it as a normal page load.
             download = forAttach || (!canShow && mime is not null && !isHtml);
             if (download || !canShow)
-                DiagLog($"response {(download ? "DOWNLOAD" : "kept-as-page")} mime={mime ?? "?"} canShow={canShow} attach={forAttach} main={BoolProp(resp, "isForMainFrame")} url={ExtractUrl(resp)}");
+                DiagLog(wv, $"response {(download ? "DOWNLOAD" : "kept-as-page")} mime={mime ?? "?"} canShow={canShow} attach={forAttach} main={BoolProp(resp, "isForMainFrame")} site={Downloads.LogSite(ExtractUrl(resp))}");
         }
         catch { }
 
@@ -243,11 +248,14 @@ internal static partial class WkDownloads
 
     /// <summary>Appends a line to download-decisions.log in the app data folder
     /// (only written when a response is turned into a download, or an HTML page
-    /// is rescued from becoming one) so odd downloads can be diagnosed.</summary>
-    private static void DiagLog(string line)
+    /// is rescued from becoming one) so odd downloads can be diagnosed.
+    /// Lines name at most the site (<see cref="Downloads.LogSite"/>), never a path or query, and a private or Ghost tab
+    /// (<paramref name="wv"/>) leaves no line at all, here or on stderr.</summary>
+    private static void DiagLog(IntPtr wv, string line)
     {
         try
         {
+            if (wv != IntPtr.Zero && WkTabs.IsPrivateView(wv)) return;
             var dir = _ctl?.StoreDir;
             Console.Error.WriteLine("[BrAIn] " + line);
             if (string.IsNullOrEmpty(dir)) return;
@@ -267,7 +275,7 @@ internal static partial class WkDownloads
         if (_origProcTerm != IntPtr.Zero)
             try { Marshal.GetDelegateForFunctionPointer<ProcTermImp>(_origProcTerm)(self, sel, wv); } catch { }
         if (wv == WkTabs.BootView) return; // we ended that one on purpose (WkTabs.HideBootstrap): reloading would bring it back
-        DiagLog("web content process terminated — reloading");
+        DiagLog(wv, "web content process terminated — reloading");
         try { ObjC.Send(wv, ObjC.Sel("reload")); } catch { }
     }
 
@@ -289,7 +297,7 @@ internal static partial class WkDownloads
                 if (u != IntPtr.Zero) url = ObjC.NsStringToString(ObjC.Send(u, ObjC.Sel("absoluteString"))) ?? "";
             }
             catch { }
-            DiagLog($"navigation failed ({(sel == _selFailProv ? "provisional" : "committed")}) code={code} \"{msg}\" url={url}");
+            DiagLog(wv, $"navigation failed ({(sel == _selFailProv ? "provisional" : "committed")}) code={code} \"{msg}\" site={Downloads.LogSite(url)}");
             // "Frame load interrupted" (102) on the FIRST navigation after launch
             // leaves the view blank until the user reloads. Re-issue the load once.
             if (code == 102 && sel == _selFailProv &&
@@ -298,7 +306,7 @@ internal static partial class WkDownloads
                 var now = Environment.TickCount64;
                 if (_retryUrl == url && now - _retryAt < 15000) return; // already retried
                 _retryUrl = url; _retryAt = now;
-                DiagLog("retrying interrupted load once: " + url);
+                DiagLog(wv, "retrying interrupted load once: " + Downloads.LogSite(url));
                 var ctl = _ctl;
                 _ = Task.Run(async () =>
                 {
@@ -373,8 +381,30 @@ internal static partial class WkDownloads
     {
         Downloads.Item? it;
         lock (_live) { _live.TryGetValue(dl, out it); _live.Remove(dl); }
-        if (it is not null) _mgr!.Finish(it);
+        if (it is not null)
+        {
+            Quarantine(it.Path);
+            _mgr!.Finish(it);
+        }
         ObjC.Send(dl, ObjC.Sel("release"));
+    }
+
+    /// <summary>Marks a finished download as coming from the internet (com.apple.quarantine), like Safari and Chrome do: opening
+    /// a downloaded app, script or disk image then goes through Gatekeeper's checks and its "downloaded from the internet"
+    /// question, instead of running unchecked. A mark that is already there (WebKit may set one) is kept.</summary>
+    private static void Quarantine(string path)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            const int NoFollow = 0x0001; // XATTR_NOFOLLOW: the file itself, never what a link points at
+            if (getxattr(path, "com.apple.quarantine", IntPtr.Zero, 0, 0, NoFollow) >= 0) return;
+            // flags;time (hex seconds);agent;event id — 0081 = downloaded from the web, not yet approved by the user
+            var value = System.Text.Encoding.UTF8.GetBytes($"0081;{DateTimeOffset.UtcNow.ToUnixTimeSeconds():x8};BrAIn;");
+            if (setxattr(path, "com.apple.quarantine", value, (nuint)value.Length, 0, NoFollow) != 0)
+                BrowserController.Log($"download: could not mark it as downloaded (errno {Marshal.GetLastPInvokeError()})");
+        }
+        catch { }
     }
 
     private static void OnDownloadFail(IntPtr self, IntPtr sel, IntPtr dl, IntPtr err, IntPtr resume)

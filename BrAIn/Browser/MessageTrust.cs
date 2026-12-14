@@ -27,21 +27,83 @@ internal static class MessageTrust
         "histclear", "histdel", "histget",
         "importgo", "importscan",
         "aiget", "aiadd", "aiset",
+        "profget", "profadd", "profset", "profdel",
         "keyset", "keyreset",
         "olclear", "olget", "olsend", "olset", "olstop",
-        "pwdel", "pwget", "pwreveal",
+        "pwdel", "pwget", "pwreveal", "pwcopy",
         "apiget", "apisave", "apiapprove", "apidel", "apisite", "apisetlearn", "apisitedel", "apicleardrafts", "apiexport",
         "usget", "ussave", "usdel", "ustoggle", "usrun", "ustest", "usexclude", "usclrerr",
     };
 
     private static readonly HashSet<string> BarOnly = new(StringComparer.Ordinal) { "askok", "beltmode", "uploadreset", "agcancel", "handoff", "olside", "updateapply", "updatecancel", "ghostlogins", "apilearn", "qcset", "qcreset", "qcpop", "permforget", "fullctl" };
 
-    // History search: the toolbar's address bar and BrAIn's own pages (the new-tab search box).
-    private static readonly HashSet<string> BarOrInternal = new(StringComparer.Ordinal) { "histq" };
+    // The toolbar and BrAIn's own pages: history search (the new-tab search box), opening a profile, and the settings and
+    // downloads commands a web page has no business sending (search engine, toolbar layout, agent pause, site-script mute,
+    // the downloads list and opening a downloaded file).
+    private static readonly HashSet<string> BarOrInternal = new(StringComparer.Ordinal)
+    {
+        "histq", "profopen", "se", "tbset", "agtoggle", "usmute", "dllist", "dlopen", "dlreveal", "dlcancel", "dlclear",
+    };
+
+    /// <summary>Each internal-only command belongs to the BrAIn page that uses it: the passwords page's commands are refused from the
+    /// help page, so a script that gets into one of BrAIn's pages (an agent's, say) can't reach another page's data from there.</summary>
+    private static readonly (string Prefix, string[] Pages)[] OwnPages =
+    {
+        ("pw", new[] { "about:passwords" }),
+        ("flow", new[] { "about:flows" }), ("act", new[] { "about:flows" }),
+        ("hist", new[] { "about:history" }),
+        ("import", new[] { "about:import" }),
+        ("ai", new[] { "about:newtab" }),
+        ("prof", new[] { "about:profiles" }),
+        ("key", new[] { "about:shortcuts" }),
+        ("ol", new[] { "about:ollama" }),
+        ("api", new[] { "about:apis" }),
+        ("us", new[] { "about:personality" }),
+    };
+
+    /// <summary>Commands that only a person may trigger, never a page on its own: they are accepted only while there has just been real
+    /// keyboard or mouse input (UserInput.Recent). From a web page: reading the clipboard, filling in a remembered e-mail or user name
+    /// (other sites' too), Rewind's settings,
+    /// starting a recording. (Filling a saved password already waits for Touch ID or the account password.) From BrAIn's own pages:
+    /// approving what an agent drafted (flows, site APIs, switching a site script on) and revealing or deleting a saved password. An AI
+    /// agent's clicks are synthetic, so an agent can use BrAIn's pages but can't approve its own work.</summary>
+    private static readonly HashSet<string> PersonOnlyFromPage = new(StringComparer.Ordinal)
+    {
+        "clipread", "pwidentpick", "pastego", "rwcfg", "rwtoggle", "rwclear", "recstart", "rwlist", "rwget", "rwsearch",
+    };
+    private static readonly HashSet<string> PersonOnlyFromInternal = new(StringComparer.Ordinal)
+    {
+        "flowapprove", "apiapprove", "ustoggle", "pwreveal", "pwcopy", "pwdel",
+    };
+
+    public static bool NeedsPerson(string verb, string arg, bool fromBar, bool fromInternal)
+    {
+        if (fromBar) return false;
+        if (!fromInternal) return PersonOnlyFromPage.Contains(verb);
+        if (verb == "ustoggle") return arg.EndsWith(":1", StringComparison.Ordinal); // switching a script OFF is anyone's call
+        // Saving a site script turned on ("Approve & turn on", Save on a script that is on, installing a template) puts code on
+        // pages: the person's call. Saving one that stays off is an edit like any other.
+        if (verb == "ussave") return SavesEnabled(arg);
+        return PersonOnlyFromInternal.Contains(verb);
+    }
+
+    private static bool SavesEnabled(string json)
+    {
+        try
+        {
+            using var d = System.Text.Json.JsonDocument.Parse(json);
+            return d.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object
+                || !d.RootElement.TryGetProperty("enabled", out var e) || e.ValueKind != System.Text.Json.JsonValueKind.False;
+        }
+        catch { return true; }
+    }
+
+    /// <summary>What the page is told when <see cref="NeedsPerson"/> refused a command, so the click isn't silently lost.</summary>
+    public const string PersonRefusal = "This needs your own click (an AI agent or a page script can't do it).";
 
     private static readonly HashSet<string> InternalUrls = new(StringComparer.Ordinal)
     {
-        "about:newtab", "about:help", "about:shortcuts", "about:history", "about:import", "about:passwords", "about:flows", "about:personality", "about:roadmap", "about:ollama", "about:apis",
+        "about:newtab", "about:help", "about:shortcuts", "about:history", "about:import", "about:passwords", "about:flows", "about:personality", "about:roadmap", "about:ollama", "about:apis", "about:profiles",
     };
 
     public static bool IsInternalUrl(string? url)
@@ -51,15 +113,29 @@ internal static class MessageTrust
         return InternalUrls.Contains(i < 0 ? url : url[..i]);
     }
 
+    /// <summary>Is <paramref name="url"/> the page an internal-only command belongs to?</summary>
+    private static bool OwnPage(string verb, string? url)
+    {
+        if (!IsInternalUrl(url)) return false;
+        var i = url!.IndexOfAny(new[] { '#', '?' });
+        var page = i < 0 ? url : url[..i];
+        foreach (var (prefix, pages) in OwnPages)
+            if (verb.StartsWith(prefix, StringComparison.Ordinal)) return Array.IndexOf(pages, page) >= 0;
+        return true;
+    }
+
     /// <param name="fromBar">The message came from the toolbar view (a BrAIn-only document).</param>
     /// <param name="splitOn">A separate toolbar view exists, so toolbar-only commands can be told apart.</param>
     /// <param name="senderUrl">The address of the document that sent it (the tab's current URL).</param>
-    public static bool Allowed(string verb, bool fromBar, bool splitOn, string? senderUrl)
+    /// <param name="ownDoc">Whether the sending document proved it is one BrAIn rendered itself (it carried the per-launch internal
+    /// mark, see BrowserController.InjectBootState); null where the platform can't tell (Windows), and then the address decides alone.</param>
+    public static bool Allowed(string verb, bool fromBar, bool splitOn, string? senderUrl, bool? ownDoc = null)
     {
         if (fromBar) return true;
-        if (InternalOnly.Contains(verb)) return IsInternalUrl(senderUrl);
+        var internalDoc = ownDoc != false && IsInternalUrl(senderUrl);
+        if (InternalOnly.Contains(verb)) return internalDoc && OwnPage(verb, senderUrl);
         if (splitOn && BarOnly.Contains(verb)) return false;
-        if (splitOn && BarOrInternal.Contains(verb)) return IsInternalUrl(senderUrl);
+        if (splitOn && BarOrInternal.Contains(verb)) return internalDoc;
         return true;
     }
 }

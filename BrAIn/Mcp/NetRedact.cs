@@ -32,6 +32,11 @@ internal static partial class NetRedact
     [GeneratedRegex(@"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*")]
     private static partial Regex Jwt();
 
+    // Address parameters that are secrets by name alone (only in a query string, where the short names can't be part of a longer word):
+    // OAuth authorization codes, signed-URL signatures and credentials, API keys, tickets, PINs and passcodes.
+    [GeneratedRegex(@"(?<k>(?:^|&)(?:code|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|key|ticket|pin|pw|passcode|auth|otp|nonce)=)(?<v>[^&#]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex QuerySecret();
+
     /// <summary>A body or message with the values of secret-looking fields (and any JWT) hidden.</summary>
     internal static string Body(string? text)
     {
@@ -52,6 +57,7 @@ internal static partial class NetRedact
         var frag = hash >= 0 ? rest[hash..] : "";
         if (hash >= 0) rest = rest[..hash];
         rest = SecretPair().Replace(rest, m => m.Groups["k"].Value + Mask);
+        rest = QuerySecret().Replace(rest, m => m.Groups["k"].Value + Mask);
         return Jwt().Replace(head + rest + frag, Mask);
     }
 

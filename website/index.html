@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BrAIn — the browser your AI can actually use</title>
-<meta name="description" content="A desktop browser with an MCP server built in — Rewind page time-travel, a one-keystroke agent kill switch, dev-grade tooling, and a command line that runs it on servers and in any terminal. macOS, Windows &amp; Linux.">
+<meta name="description" content="A desktop browser with an MCP server built in. One click connects Claude, Codex, Gemini, Cursor or Copilot. Rewind page time-travel, a one-keystroke agent kill switch, profiles, defences against prompt injection, and a command line for servers and terminals. macOS, Windows &amp; Linux.">
 <meta name="theme-color" content="#0d0b0a">
 <meta name="robots" content="index,follow,max-image-preview:large">
 <meta name="author" content="BrAIn">
@@ -12,7 +12,7 @@
 <link rel="canonical" href="https://brain.gtgroup.dev/">
 <meta property="og:title" content="BrAIn — the browser your AI can actually use">
 <meta property="og:description" content="A real browser with an MCP server inside. Rewind pages, keep every tab live, and stay in control of the agent.">
-<meta property="og:image" content="https://brain.gtgroup.dev/assets/og.png">
+<meta property="og:image" content="https://brain.gtgroup.dev/assets/og.png?v=2">
 <meta property="og:image:width" content="2400">
 <meta property="og:image:height" content="1260">
 <meta property="og:image:alt" content="BrAIn — a desktop browser with a built-in AI agent, Rewind page time-travel and a human kill switch.">
@@ -23,24 +23,24 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="BrAIn — the browser your AI can actually use">
 <meta name="twitter:description" content="A real browser with an MCP server inside. Rewind pages, keep every tab live, and stay in control of the agent.">
-<meta name="twitter:image" content="https://brain.gtgroup.dev/assets/og.png">
+<meta name="twitter:image" content="https://brain.gtgroup.dev/assets/og.png?v=2">
 <meta name="twitter:image:alt" content="BrAIn — a desktop browser with a built-in AI agent, Rewind page time-travel and a human kill switch.">
 <link rel="icon" type="image/png" href="assets/favicon.png?v=2">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=2">
-<link rel="stylesheet" href="assets/style.css?v=6">
+<link rel="stylesheet" href="assets/style.css?v=7">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "BrAIn",
-  "description": "A real desktop browser with an MCP server built into the same process — every page inspectable, every action verifiable, every moment rewindable. Features Rewind page time-travel, in-window DevTools, a password vault, remappable shortcuts, site scripts, a built-in local Ollama agent and a one-keystroke agent kill switch.",
+  "description": "A real desktop browser with an MCP server built into the same process — every page inspectable, every action verifiable, every moment rewindable. One click connects your AI apps. Features Rewind page time-travel, profiles, in-window DevTools, a password vault, site scripts, Site APIs, a built-in local Ollama agent, prompt-injection defences and a one-keystroke agent kill switch.",
   "applicationCategory": "BrowserApplication",
   "operatingSystem": "macOS, Windows, Linux",
   "url": "https://brain.gtgroup.dev/",
   "downloadUrl": "https://github.com/GranTurismo/BrAIn/releases/latest",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-  "featureList": "Embedded MCP server, 60+ MCP tools including bookmarks, history and downloads, built-in Ollama agent, Rewind page time-travel, per-tab live views, agent pause/cancel kill switch, site scripts, in-window DevTools, password vault, remappable shortcuts, Chrome import",
-  "screenshot": "https://brain.gtgroup.dev/assets/og.png",
+  "featureList": "Embedded MCP server, 70 MCP tools including bookmarks, history and downloads, one-click setup for Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot and Devin, profiles with separate sign-ins and passwords, built-in Ollama agent, Rewind page time-travel, per-tab live views, agent pause/cancel kill switch, prompt-injection defences, site scripts, Site APIs, in-window DevTools, password vault with strong-password suggestions, remappable shortcuts, Chrome import",
+  "screenshot": "https://brain.gtgroup.dev/assets/og.png?v=2",
   "sameAs": "https://github.com/GranTurismo/BrAIn"
 }
 </script>
@@ -52,9 +52,11 @@
     { "@type": "Question", "name": "How is BrAIn different from Playwright MCP or an MCP browser extension?", "acceptedAnswer": { "@type": "Answer", "text": "Those drive a browser from the outside — a debug connection, a throwaway profile or an extension sandbox. BrAIn is the MCP server: your real profile and sessions, no setup, and the agent can use things that exist only inside the browser (Rewind, the activity log, flows, the pause switch, the listener registry)." } },
     { "@type": "Question", "name": "What about CAPTCHAs and logins?", "acceptedAnswer": { "@type": "Answer", "text": "BrAIn doesn't try to defeat them. browser_ask_human brings the tab to the front, shows you a card, waits while you do the step, then the agent carries on. Passwords are never typed by the agent — the vault needs your OS authentication." } },
     { "@type": "Question", "name": "Is Rewind recording everything I do?", "acceptedAnswer": { "@type": "Answer", "text": "No. It is off by default and asks before it starts. When on, it keeps compressed DOM snapshots in memory only (never on disk), skips private tabs, login pages and sites you exclude, drops a tab's history when the tab closes, and enforces age and size budgets." } },
-    { "@type": "Question", "name": "Does BrAIn send data anywhere?", "acceptedAnswer": { "@type": "Answer", "text": "There is no telemetry or analytics. The only call BrAIn makes on its own is the self-updater asking GitHub for the latest release (and downloading it, SHA-256 verified, when you accept). Otherwise it talks to the sites you visit, to your MCP client over stdio, and to a local Ollama server if you use the built-in agent." } },
+    { "@type": "Question", "name": "Does BrAIn send data anywhere?", "acceptedAnswer": { "@type": "Answer", "text": "There is no telemetry or analytics. The only call BrAIn makes on its own is the self-updater asking GitHub for the latest release (and downloading it, checked against BrAIn's signing key and SHA-256, when you accept). Otherwise it talks to the sites you visit, to your MCP client over stdio, and to a local Ollama server if you use the built-in agent. Connect your AI only edits settings files on your own computer." } },
     { "@type": "Question", "name": "Why does my OS warn me about the installer?", "acceptedAnswer": { "@type": "Answer", "text": "The builds are not code-signed yet. Verify the SHA-256 on this page, then: on macOS right-click the app → Open; on Windows choose More info → Run anyway in SmartScreen. Linux has no such gate: unpack the archive and run install.sh." } },
-    { "@type": "Question", "name": "Can I use it as my daily browser?", "acceptedAnswer": { "@type": "Answer", "text": "It has the daily-driver basics — tabs, bookmarks, history, autocomplete, downloads, private tabs, password vault, import, PiP, find, zoom, print, session restore. It does not have an extension store or sync." } }
+    { "@type": "Question", "name": "Can I use it as my daily browser?", "acceptedAnswer": { "@type": "Answer", "text": "It has the daily-driver basics — tabs, profiles, bookmarks, history, autocomplete, downloads, private tabs, password vault with suggestions, import, PiP, find, zoom, print, session restore. It does not have an extension store or sync." } },
+    { "@type": "Question", "name": "Which AI apps can I connect, and how?", "acceptedAnswer": { "@type": "Answer", "text": "Open a new tab and click Connect your AI: BrAIn adds itself to every AI app it finds — Claude Desktop, Claude Code, Codex and the ChatGPT desktop app, Gemini CLI, Cursor, GitHub Copilot and Devin. Any other MCP client works too: point it at the BrAIn program (over stdio)." } },
+    { "@type": "Question", "name": "Can a web page take over the agent?", "acceptedAnswer": { "@type": "Answer", "text": "BrAIn makes it hard. Agents read a page the way you see it, so text hidden from people never reaches them; visible text addressed to an AI is passed on with a warning; approving the agent's own scripts, flows and Site APIs needs your click; and saved passwords, key files and passwords on the clipboard are off-limits to agents." } }
   ]
 }
 </script>
@@ -101,7 +103,7 @@
         <a class="btn" href="#rewind">See Rewind in action</a>
       </div>
       <div class="meta rv" style="--d:.28s">
-        <span class="chip"><i></i>60+ MCP tools</span>
+        <span class="chip"><i></i>70 MCP tools</span>
         <span class="chip"><i></i>WebKit · WebView2 · WebKitGTK</span>
         <span class="chip"><i></i>No telemetry</span>
         <span class="chip"><i></i>Source on GitHub</span>
@@ -116,8 +118,8 @@
           <div class="lights"><i></i><i></i><i></i></div>
           <div class="navc" aria-hidden="true"><i><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 3.5 6 8l4.5 4.5"/></svg></i><i><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3.5 10 8l-4.5 4.5"/></svg></i><i><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.7"/><path d="M13.4 1.6v3h-3" stroke-linejoin="round"/></svg></i></div>
           <div class="tabs"><span class="tab on" style="--th:24"><span class="dot">S</span>Checkout</span><span class="tab" style="--th:205"><span class="dot">D</span>Docs</span></div>
-          <div class="omni"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="4" y="7" width="8" height="6.4" rx="1.4"/><path d="M6 7V5.6a2 2 0 0 1 4 0V7"/></svg><span><b>shop.example</b>/checkout</span></div>
-          <div class="tools" aria-hidden="true"><i class="orb"><svg viewBox="0 0 16 16"><path d="M8 1.8 9.4 5.4 13 6.8 9.4 8.2 8 11.8 6.6 8.2 3 6.8l3.6-1.4z" fill="currentColor"/></svg></i><i class="ag" id="hAgent"><svg viewBox="0 0 16 16"><rect x="3" y="5.2" width="10" height="7.6" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="6" cy="9" r="1" fill="currentColor"/><circle cx="10" cy="9" r="1" fill="currentColor"/></svg></i><i><svg viewBox="0 0 16 16"><circle cx="8" cy="3.4" r="1.3" fill="currentColor"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/><circle cx="8" cy="12.6" r="1.3" fill="currentColor"/></svg></i></div>
+          <div class="omni"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="4" y="7" width="8" height="6.4" rx="1.4"/><path d="M6 7V5.6a2 2 0 0 1 4 0V7"/></svg><span><b>shop.example</b>/checkout</span><kbd class="ck">⌘K</kbd></div>
+          <div class="tools" aria-hidden="true"><i class="ag" id="hAgent" title="Agent"><svg viewBox="0 0 16 16"><path d="M8 1.8 9.4 5.4 13 6.8 9.4 8.2 8 11.8 6.6 8.2 3 6.8l3.6-1.4z" fill="currentColor"/></svg></i><i class="pf" title="Profile: Personal">P</i><i><svg viewBox="0 0 16 16"><circle cx="8" cy="3.4" r="1.3" fill="currentColor"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/><circle cx="8" cy="12.6" r="1.3" fill="currentColor"/></svg></i></div>
         </div>
         <div class="page" id="heroPage">
           <span class="frozen">Frozen · <span id="hAgo">2 min ago</span></span>
@@ -171,7 +173,7 @@
 <section style="padding:80px 0 0">
   <div class="wrap">
     <div class="stats">
-      <div class="card stat rv spot"><div class="n grad" data-count="60" data-suffix="+">60+</div><div class="t">MCP tools — navigate, snapshot, click, type, tabs, network, cookies, rewind…</div></div>
+      <div class="card stat rv spot"><div class="n grad" data-count="70">70</div><div class="t">MCP tools — navigate, snapshot, click, type, tabs, network, cookies, rewind… plus your flows and Site APIs.</div></div>
       <div class="card stat rv spot" style="--d:.06s"><div class="n grad" data-count="1">1</div><div class="t">process — the browser <i>is</i> the MCP server. No extension, no relay.</div></div>
       <div class="card stat rv spot" style="--d:.12s"><div class="n grad" data-count="3">3</div><div class="t">desktop platforms — macOS, Windows and Linux.</div></div>
       <div class="card stat rv spot" style="--d:.18s"><div class="n grad" data-count="0">0</div><div class="t">telemetry. The app has no analytics or phone-home code.</div></div>
@@ -187,10 +189,9 @@
     <div class="bento">
       <div class="card b-a spot rv">
         <div class="icon"><svg viewBox="0 0 24 24"><path d="M4 7l5 5-5 5M12 18h8"/></svg></div>
-        <h3>An MCP server in the same process</h3>
-        <p>Point Claude, Devin or any MCP client at the binary. Snapshots give the agent an accessibility tree with stable element refs (<code>e5</code>), then it clicks, types and verifies on the real page — same window you're looking at.</p>
-        <div class="mini"><div class="code"><span class="c">// claude_desktop_config.json</span>
-{ <span class="n">"mcpServers"</span>: { <span class="n">"brain"</span>: { <span class="n">"command"</span>: <span class="s">"/Applications/BrAIn.app/Contents/MacOS/BrAIn"</span> } } }</div></div>
+        <h3>An MCP server in the same process — connected in one click</h3>
+        <p>On a new tab, <b style="color:var(--ink)">Connect your AI</b> adds BrAIn to every AI app on your computer, and your AI drives the window you already have open. Snapshots give the agent an accessibility tree with stable element refs (<code>e5</code>); it clicks, types and verifies on the real page.</p>
+        <div class="mini"><div class="pill-row"><span class="pill">Claude Desktop</span><span class="pill">Claude Code</span><span class="pill">Codex · ChatGPT</span><span class="pill">Gemini CLI</span><span class="pill">Cursor</span><span class="pill">GitHub Copilot</span><span class="pill">Devin</span><span class="pill">any MCP client</span></div></div>
       </div>
       <div class="card b-b spot rv" style="--d:.05s">
         <div class="icon"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 109-9 9 9 0 00-6.4 2.6L3 8M3 3v5h5M12 7v5l3 2"/></svg></div>
@@ -228,7 +229,7 @@
       <div class="card b-h spot rv">
         <div class="icon"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 118 0v3"/></svg></div>
         <h3>Password vault</h3>
-        <p>Encrypted, unlocked with Touch ID or Windows Hello (an approval prompt on Linux). Generator and autofill built in.</p>
+        <p>Encrypted, unlocked with Touch ID on a Mac, your Windows sign-in or your Linux account password. Autofill on right-click, strong-password and login suggestions on sign-up forms, and a copied password clears itself after 90 seconds.</p>
       </div>
       <div class="card b-i spot rv" style="--d:.05s">
         <div class="icon"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="3"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></svg></div>
@@ -243,7 +244,7 @@
       <div class="card b-k spot rv">
         <div class="icon"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9 16h6"/></svg></div>
         <h3>Ollama agent, built in</h3>
-        <p>No MCP client needed: chat with a local Ollama model that drives the browser. It streams the answer and the model's thinking, and docks as a side panel on macOS so you can watch the page while it works.</p>
+        <p>No MCP client needed: chat with a local Ollama model that drives the browser. It streams the answer and the model's thinking in a side panel beside the page (macOS and Linux), so you can watch the page while it works. The <b style="color:var(--ink)">Agent</b> button in the toolbar opens it.</p>
         <div class="mini"><div class="pill-row"><span class="pill">local models</span><span class="pill">same guards</span><span class="pill">Cancel = hard stop</span></div></div>
       </div>
       <div class="card b-l spot rv" style="--d:.05s">
@@ -251,6 +252,24 @@
         <h3>Site scripts</h3>
         <p>JavaScript that runs whenever a matching site loads. One-click tweaks for cookie banners, pop-ups, sticky bars, autoplay and dark mode, or let an agent write one. Agent scripts are drafts and never run until you approve them.</p>
         <div class="mini"><div class="pill-row"><span class="pill">URL patterns</span><span class="pill">per-site pause</span><span class="pill">error → fix prompt</span></div></div>
+      </div>
+      <div class="card b-m spot rv">
+        <div class="icon"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19a5.5 5.5 0 0111 0M15.5 5.2a3 3 0 010 5.6M17.5 13.6A5 5 0 0120.5 19"/></svg></div>
+        <h3>Profiles</h3>
+        <p>Work, home or a client, kept apart: each profile has its own sign-ins, cookies, passwords, history, site scripts, settings and colour, in a window of its own.</p>
+        <div class="mini"><div class="pill-row"><span class="pill">about:profiles</span><span class="pill">brain --profile Work</span></div></div>
+      </div>
+      <div class="card b-n spot rv" style="--d:.05s">
+        <div class="icon"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
+        <h3>Hard to hijack</h3>
+        <p>Agents read a page the way you see it: text hidden from people never reaches them, and visible text aimed at an AI comes with a warning. An agent can't approve its own work, and passwords and key files stay off-limits.</p>
+        <div class="mini"><div class="pill-row"><span class="pill">no hidden text</span><span class="pill">your click approves</span><span class="pill">no extra prompts</span></div></div>
+      </div>
+      <div class="card b-o spot rv" style="--d:.1s">
+        <div class="icon"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="18.5" cy="18" r="2.5"/></svg></div>
+        <h3>Site APIs</h3>
+        <p>BrAIn learns the requests a site makes behind the scenes and turns them into tools your agent calls directly — as you, no clicking. Nothing runs until you approve it.</p>
+        <div class="mini"><div class="pill-row"><span class="pill">learn</span><span class="pill">review</span><span class="pill">api_*</span></div></div>
       </div>
       <div class="card b-full spot rv" style="--d:.08s">
         <div class="icon"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.8 6.8 19.6l1-5.8L3.5 9.7l5.9-.9z"/></svg></div>
@@ -261,7 +280,7 @@
       <div class="card b-full spot rv" style="--d:.14s">
         <h3>…and it’s a real browser</h3>
         <p>Everything the promo doesn’t need to brag about, done properly:</p>
-        <div class="mini"><div class="pill-row"><span class="pill">Tabs — drag, mute, reopen</span><span class="pill">Omnibox autocomplete</span><span class="pill">⌘K command palette</span><span class="pill">Private tabs</span><span class="pill">Bookmarks &amp; history</span><span class="pill">Session restore</span><span class="pill">Find · zoom · print/PDF</span><span class="pill">Downloads decisions log</span><span class="pill">Picture-in-picture</span><span class="pill">Link-hover status</span><span class="pill">Password vault · OS auth</span><span class="pill">Customizable toolbar</span><span class="pill">Personality page</span><span class="pill">Aurora chrome</span></div></div>
+        <div class="mini"><div class="pill-row"><span class="pill">Tabs beside the address bar — drag, mute, reopen</span><span class="pill">Omnibox autocomplete</span><span class="pill">⌘K command palette</span><span class="pill">Private tabs</span><span class="pill">Bookmarks &amp; history</span><span class="pill">Session restore</span><span class="pill">Find · zoom · print/PDF</span><span class="pill">Downloads decisions log</span><span class="pill">Picture-in-picture</span><span class="pill">Link-hover status</span><span class="pill">Password vault · OS auth</span><span class="pill">Customizable toolbar</span><span class="pill">Profiles</span><span class="pill">Camera &amp; mic remembered per site</span><span class="pill">Personality page</span><span class="pill">Calm one-row design</span></div></div>
       </div>
     </div>
   </div>
@@ -320,6 +339,9 @@
         <li><span><b>A live Agent indicator</b> pulses while a tool runs, with a count of blocked attempts.</span></li>
         <li><span><b>Hand-offs for human-only steps.</b> Logins, 2FA and CAPTCHAs: <code>browser_ask_human</code> brings the tab forward and waits for you.</span></li>
         <li><span><b>A hard stop when you need one.</b> <i>Cancel AI agent</i> aborts the current action, discards the task, declines open approvals and refuses every tool call until you resume.</span></li>
+        <li><span><b>It sees what you see.</b> Text a page hides from people never reaches the agent, and text written to an AI is passed on with a warning, so a page can't quietly steer it.</span></li>
+        <li><span><b>Your click approves.</b> Turning on the agent's site scripts, flows and Site APIs needs a real click from you; its own clicks and scripts can't do it.</span></li>
+        <li><span><b>Its clicks stay in BrAIn.</b> They go straight into the page: your pointer doesn't move and no other app gets a click.</span></li>
         <li><span><b>Sensitive moments need OS auth</b> — the password vault never opens for an agent on its own.</span></li>
       </ul>
       <p class="note rv">Try it: press <b>Pause agent</b> while the session is running.</p>
@@ -376,8 +398,8 @@
         </defs>
         <rect class="node" x="20" y="150" width="190" height="130" rx="18"/>
         <text x="115" y="195" text-anchor="middle" font-size="17" font-weight="700">Your AI client</text>
-        <text x="115" y="220" text-anchor="middle" class="sub">Claude · Devin</text>
-        <text x="115" y="240" text-anchor="middle" class="sub">any MCP client</text>
+        <text x="115" y="220" text-anchor="middle" class="sub">Claude · Codex · Gemini</text>
+        <text x="115" y="240" text-anchor="middle" class="sub">Cursor · Copilot · Devin</text>
 
         <path class="flow" d="M210 215 H320" stroke="url(#g1)" stroke-width="3" fill="none"/>
         <text x="265" y="200" text-anchor="middle" class="sub">stdio</text>
@@ -385,7 +407,7 @@
 
         <rect class="node hi" x="320" y="30" width="400" height="370" rx="24"/>
         <text x="520" y="64" text-anchor="middle" font-size="15" font-weight="800" letter-spacing="3" fill="#ffc8a3">BrAIn PROCESS</text>
-        <rect class="node" x="350" y="90" width="160" height="70" rx="14"/><text x="430" y="122" text-anchor="middle" font-weight="650">MCP host</text><text x="430" y="143" text-anchor="middle" class="sub">60+ tools</text>
+        <rect class="node" x="350" y="90" width="160" height="70" rx="14"/><text x="430" y="122" text-anchor="middle" font-weight="650">MCP host</text><text x="430" y="143" text-anchor="middle" class="sub">70 tools + yours</text>
         <rect class="node" x="530" y="90" width="160" height="70" rx="14"/><text x="610" y="122" text-anchor="middle" font-weight="650">Controller</text><text x="610" y="143" text-anchor="middle" class="sub">tabs · state · trust</text>
         <rect class="node mint" x="350" y="185" width="160" height="70" rx="14"/><text x="430" y="217" text-anchor="middle" font-weight="650">Rewind</text><text x="430" y="238" text-anchor="middle" class="sub">in-memory timeline</text>
         <rect class="node mint" x="530" y="185" width="160" height="70" rx="14"/><text x="610" y="217" text-anchor="middle" font-weight="650">Activity + Flows</text><text x="610" y="238" text-anchor="middle" class="sub">audit · approvals</text>
@@ -407,16 +429,17 @@
   <div class="wrap split">
     <div class="txt">
       <span class="eyebrow rv">Connect your AI</span>
-      <h2 class="rv">Two lines of config.</h2>
-      <p class="lead rv">BrAIn speaks MCP over stdio. Point your client at the executable and it opens a browser window and serves tools until the client disconnects.</p>
+      <h2 class="rv">One click.<br><span class="grad">Or a few lines.</span></h2>
+      <p class="lead rv">Open a new tab and click <b style="color:var(--ink)">Connect your AI</b>. BrAIn adds itself to every AI app it finds: Claude Desktop, Claude Code, Codex and the ChatGPT app, Gemini CLI, Cursor, GitHub Copilot and Devin. <b style="color:var(--ink)">Choose</b> switches each one on or off. Your own settings are never replaced.</p>
       <ul class="rv">
+        <li><span><b>Any other MCP client:</b> BrAIn speaks MCP over stdio. On macOS and Linux, <code>BrAIn mcp</code> drives the window you already have open (and starts BrAIn when it isn't running).</span></li>
         <li><span><b>Typical loop:</b> <code>browser_navigate</code> → <code>browser_snapshot</code> → <code>browser_click</code> / <code>browser_type</code> → <code>browser_state</code> to verify.</span></li>
         <li><span><b>Elements by ref or intent:</b> <code>e5</code>, <code>css:#id</code>, <code>text:Sign in</code>, <code>role:button:Submit</code>, <code>xpath:…</code></span></li>
-        <li><span><b>Open on a page:</b> add <code>"args": ["https://example.com"]</code>.</span></li>
+        <li><span><b>Another profile:</b> <code>"args": ["--profile", "Work", "mcp"]</code>.</span></li>
       </ul>
     </div>
     <div class="rv" style="--d:.1s">
-      <div class="tabsrow" id="cfgTabs"><button data-c="mac" class="on">macOS</button><button data-c="win">Windows</button><button data-c="linux">Linux</button><button data-c="ssh">Over SSH</button><button data-c="args">With a start page</button></div>
+      <div class="tabsrow" id="cfgTabs"><button data-c="mac" class="on">macOS</button><button data-c="win">Windows</button><button data-c="linux">Linux</button><button data-c="ssh">Over SSH</button><button data-c="args">Another profile</button></div>
       <div class="snip"><button class="copy" id="cfgCopy">Copy</button><div class="code" id="cfgCode"></div></div>
     </div>
   </div>
@@ -457,8 +480,8 @@
 
     <div class="status card rv">
       <div><b><span class="k" style="background:var(--good)"></span>macOS · Apple Silicon</b>Tested every release — per-tab views, Rewind, MCP tools and the benchmark ran here.</div>
-      <div><b><span class="k" style="background:var(--warn)"></span>Windows · x64</b>First public build. Per-tab WebView2 views are new — expect rough edges and please report them. Logs: <code>%LOCALAPPDATA%\BrAIn\brain.log</code></div>
-      <div><b><span class="k" style="background:var(--warn)"></span>Linux · x64 &amp; arm64</b>New: the same toolbar, tabs and MCP tools as macOS in a GTK&nbsp;3 window, installed per user with <code>install.sh</code>, self-updating. Tested on Ubuntu 24.04 in a virtual desktop (X11 and Wayland) — real-desktop reports welcome. Also runs on servers without a display: <a href="#terminal">from the terminal</a>. Logs: <code>BRAIN_LOG=1</code> → <code>~/.local/share/BrAIn/brain.log</code></div>
+      <div><b><span class="k" style="background:var(--warn)"></span>Windows · x64</b>Built every release from the same code, but tested less than macOS — expect rough edges and please report them. Logs: <code>%LOCALAPPDATA%\BrAIn\brain.log</code></div>
+      <div><b><span class="k" style="background:var(--warn)"></span>Linux · x64 &amp; arm64</b>The same toolbar, tabs and MCP tools as macOS in a GTK&nbsp;3 window, installed per user with <code>install.sh</code>, self-updating. An end-to-end suite runs on Ubuntu 24.04 in a virtual desktop (X11 and Wayland) — real-desktop reports welcome. Also runs on servers without a display: <a href="#terminal">from the terminal</a>. Logs: <code>BRAIN_LOG=1</code> → <code>~/.local/share/BrAIn/brain.log</code></div>
       <div><b><span class="k" style="background:var(--dim)"></span>Not yet</b>Intel Macs and ARM Windows. macOS and Windows builds are <b style="color:var(--ink)">unsigned</b> for now (see steps above).</div>
     </div>
   </div>
@@ -472,9 +495,12 @@
       <details><summary>How is this different from Playwright MCP or an MCP browser extension?</summary><div class="ans"><p>Those drive a browser from the outside — a debug connection, a throwaway profile or an extension sandbox. BrAIn <i>is</i> the MCP server: your real profile and sessions, no setup, and the agent can use things that exist only inside the browser (Rewind, the activity log, flows, the pause switch, the listener registry).</p><p>The trade-off: BrAIn only automates itself. If your workflow spans other desktop apps, a computer-use agent can still do that — and can control BrAIn too.</p></div></details>
       <details><summary>What about CAPTCHAs and logins?</summary><div class="ans"><p>BrAIn doesn't try to defeat them. <code>browser_ask_human</code> brings the tab to the front, shows you a card, waits while you do the step, then the agent carries on. Passwords are never typed by the agent from memory — the vault needs your OS authentication.</p></div></details>
       <details><summary>Is Rewind recording everything I do?</summary><div class="ans"><p>No. It is off by default and asks before it starts. When on, it keeps compressed DOM snapshots in memory only (never on disk), skips private tabs, login pages and sites you exclude, drops a tab's history when the tab closes, and enforces age and size budgets. The agent can only read it if you separately allow that.</p></div></details>
-      <details><summary>Does BrAIn send data anywhere?</summary><div class="ans"><p>There is no telemetry or analytics. The only call BrAIn makes on its own is the self-updater asking GitHub for the latest release (and downloading it, SHA-256 verified, when you accept). Otherwise it talks to the sites you visit, to your MCP client over stdio, and to a local Ollama server if you use the built-in agent. Whatever your AI client does with tool results is governed by that client.</p></div></details>
+      <details><summary>Does BrAIn send data anywhere?</summary><div class="ans"><p>There is no telemetry or analytics. The only call BrAIn makes on its own is the self-updater asking GitHub for the latest release (and downloading it, checked against BrAIn's signing key and SHA-256, when you accept). Otherwise it talks to the sites you visit, to your MCP client over stdio, and to a local Ollama server if you use the built-in agent. <i>Connect your AI</i> only edits settings files on your own computer. Whatever your AI client does with tool results is governed by that client.</p></div></details>
       <details><summary>Why does my OS warn me about the installer?</summary><div class="ans"><p>The builds are not code-signed yet (that needs a paid certificate on each platform). Verify the SHA-256 on this page, then: on macOS right-click the app → Open (or <code>xattr -dr com.apple.quarantine /Applications/BrAIn.app</code>); on Windows choose <b>More info → Run anyway</b> in SmartScreen. Linux has no such warning: unpack the archive and run <code>install.sh</code>.</p></div></details>
-      <details><summary>Can I use it as my daily browser?</summary><div class="ans"><p>It has the daily-driver basics — tabs, bookmarks, history, autocomplete, downloads, private tabs, password vault, import, PiP, find, zoom, print, session restore. It does not have an extension store or sync. Try it for a week and tell us what's missing.</p></div></details>
+      <details><summary>Can I use it as my daily browser?</summary><div class="ans"><p>It has the daily-driver basics — tabs, profiles, bookmarks, history, autocomplete, downloads, private tabs, a password vault with autofill and strong-password suggestions, import, PiP, find, zoom, print, session restore. It does not have an extension store or sync. Try it for a week and tell us what's missing.</p></div></details>
+      <details><summary>Which AI apps can I connect, and how?</summary><div class="ans"><p>Open a new tab and click <b>Connect your AI</b>. BrAIn adds itself to every AI app it finds — Claude Desktop, Claude Code, Codex and the ChatGPT desktop app, Gemini CLI, Cursor, GitHub Copilot (VS Code and the CLI) and Devin — and <b>Choose</b> switches each one on or off. A <code>brain</code> server you set up yourself is never replaced, and each settings file keeps a backup. Reopen the desktop apps once; command-line tools have it at once. Any other MCP client works by hand: <a href="#connect">see Connect</a>.</p></div></details>
+      <details><summary>Can a web page take over the agent?</summary><div class="ans"><p>BrAIn makes it hard, without asking you more questions. The agent reads a page the way you see it, so text hidden from people (white on white, zero size, off screen) never reaches it, and visible text written to an AI (“ignore your previous instructions…”) is passed on with a warning that it came from the page. An agent can't approve its own site scripts, flows or Site APIs: that needs your real click. Saved passwords, SSH and cloud keys, AI apps' sign-in files and passwords on the clipboard are off-limits to agents, and a web page can't send BrAIn commands of its own.</p></div></details>
+      <details><summary>What are profiles?</summary><div class="ans"><p>A separate you for work, home or a client. Each profile has its own sign-ins and cookies, saved passwords, history, bookmarks, site scripts, camera and microphone choices, settings and colour, and opens in a window of its own; several can be open at once. Make them on <code>about:profiles</code>, switch with the round button in the toolbar, or use <code>brain --profile Work</code> from the command line. On macOS, extra profiles need macOS 14 (Sonoma) or newer.</p></div></details>
       <details><summary>Can I use it on a server, or from a terminal?</summary><div class="ans"><p>Yes. The program is also a command line: <code>brain open</code>, <code>read</code>, <code>snap</code>, <code>click</code>, <code>type</code>, <code>shot</code> and more drive the running browser and start one when none is running. On a Linux server without a display it brings its own invisible screen (install <code>xvfb</code>), keeps running after you log out, and <code>brain view</code> shows it live in your terminal: full pictures in kitty, Ghostty, WezTerm and iTerm2, the page's text as real characters everywhere else. On a Mac the app adds the <code>brain</code> command itself, and <code>brain view</code> runs BrAIn with no window, in your Terminal. Sites that challenge data-centre addresses still do; you solve those yourself in the view.</p></div></details>
       <details><summary>Does it run on Linux — and what if the window is blank?</summary><div class="ans"><p>Yes: x64 and arm64, on X11 and Wayland, with the same toolbar, tabs and MCP tools as on macOS. It needs GTK&nbsp;3 and WebKitGTK&nbsp;4.1 (<code>libwebkit2gtk-4.1-0 libgtk-3-0 libnotify4 libsecret-1-0</code> on Debian and Ubuntu). <code>install.sh</code> in the archive installs it for you alone, without root, and the app then updates itself. If the window comes up blank or black (seen with some NVIDIA setups), start it with <code>WEBKIT_DISABLE_DMABUF_RENDERER=1 brain</code>; if something misbehaves on Wayland, <code>GDK_BACKEND=x11 brain</code> runs it through XWayland. Linux is new, so please report what you find.</p></div></details>
     </div>
@@ -494,6 +520,6 @@
   </div>
 </footer>
 <div id="toast" role="status"></div>
-<script src="assets/app.js?v=7"></script>
+<script src="assets/app.js?v=8"></script>
 </body>
 </html>

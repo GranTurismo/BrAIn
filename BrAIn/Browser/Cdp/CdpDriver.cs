@@ -242,8 +242,7 @@ public sealed class CdpDriver : DriverBase
                             _mainFrameId = fr.TryGetProperty("id", out var fid) ? fid.GetString() : null;
                             Controller.MarkReceiving(Tab); // main document committed: server has answered
                         }
-                        if (fr.TryGetProperty("url", out var fu))
-                            BrowserController.Log($"frameNavigated: {fu.GetString()}");
+                        // (no log line per navigation: addresses — private tabs' too, tokens in query strings — never go to a log)
                     }
                     break;
                 case "Inspector.targetCrashed":

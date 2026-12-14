@@ -9,22 +9,36 @@ using ModelContextProtocol.Server;
 namespace BrAIn.Cli;
 
 /// <summary>Where the running browser listens for the <c>brain</c> command. One per data folder, so a test copy of BrAIn
-/// with its own home folder has its own. BRAIN_SOCKET overrides it.</summary>
+/// with its own home folder has its own, and so does every profile (Profiles: `brain --profile X …`). BRAIN_SOCKET overrides it.</summary>
 internal static class ControlPaths
 {
-    internal static string StoreDir() => Path.Combine(OsPaths.LocalAppData(), "BrAIn");
+    /// <summary>The data folder of the profile this process runs.</summary>
+    internal static string StoreDir() => Profiles.StoreDir;
 
     internal static string Socket()
     {
         var env = Environment.GetEnvironmentVariable("BRAIN_SOCKET");
         if (!string.IsNullOrWhiteSpace(env)) return env;
-        var p = Path.Combine(StoreDir(), "brain.sock");
+        return Socket(StoreDir());
+    }
+
+    /// <summary>The socket of the BrAIn running the profile kept in <paramref name="storeDir"/>.</summary>
+    internal static string Socket(string storeDir)
+    {
+        var p = Path.Combine(storeDir, "brain.sock");
         if (Encoding.UTF8.GetByteCount(p) < 100) return p; // sun_path holds 104 (macOS) / 108 (Linux) bytes
         // a data folder with a very long path: a short private place, named after that folder so two never share a socket
-        var tag = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(StoreDir())))[..12].ToLowerInvariant();
+        var tag = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(storeDir)))[..12].ToLowerInvariant();
+        return Path.Combine(FallbackDir(), tag + ".sock");
+    }
+
+    /// <summary>The short folder for the sockets of data folders with long paths (every profile but the main one on macOS).
+    /// It can sit where other accounts may create things (TMPDIR may be /tmp), so the browser only listens there once
+    /// <see cref="Posix.EnsurePrivateDir"/> has found it to be this user's own 0700 folder.</summary>
+    internal static string FallbackDir()
+    {
         var run = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
-        var dir = !string.IsNullOrEmpty(run) && Directory.Exists(run) ? Path.Combine(run, "brain") : Path.Combine(Path.GetTempPath(), $"brain-{Posix.geteuid()}");
-        return Path.Combine(dir, tag + ".sock");
+        return !string.IsNullOrEmpty(run) && Directory.Exists(run) ? Path.Combine(run, "brain") : Path.Combine(Path.GetTempPath(), $"brain-{Posix.geteuid()}");
     }
 
     internal static string DaemonLog() => Path.Combine(StoreDir(), "brain-daemon.log");
@@ -71,8 +85,20 @@ internal sealed class ControlServer : IDisposable
         try
         {
             var dir = Path.GetDirectoryName(path)!;
-            Directory.CreateDirectory(dir);
-            try { File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); } catch { }
+            if (Path.TrimEndingDirectorySeparator(dir) == Path.TrimEndingDirectorySeparator(ControlPaths.FallbackDir()))
+            {
+                // a shared place: another account could have made this folder first (to read, or answer in our place)
+                if (!Posix.EnsurePrivateDir(dir, out var why))
+                {
+                    BrowserController.Log("brain command: will not listen in " + dir + ": " + why);
+                    return null;
+                }
+            }
+            else
+            {
+                Directory.CreateDirectory(dir);
+                try { File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); } catch { }
+            }
             if (File.Exists(path))
             {
                 // A live BrAIn already owns it (a second window started by hand, or an MCP client's copy): leave it alone.
@@ -171,6 +197,14 @@ internal sealed class ControlServer : IDisposable
                 case "warm":
                     await Reply(ns, await _browser.WarmUpAsync());
                     break;
+                case "reprofile":
+                    // another profile's window renamed, recoloured, added or deleted a profile
+                    await Reply(ns, _browser.ProfilesChangedElsewhere());
+                    break;
+                case "front":
+                    // another profile's window asked for this one (Profiles.Open)
+                    await Reply(ns, _browser.BringToFront());
+                    break;
                 case "quit":
                     await Reply(ns, "{\"ok\":true}");
                     _ = Task.Run(async () => { await Task.Delay(100); _browser.CloseAllWindows(); });
@@ -195,6 +229,7 @@ internal sealed class ControlServer : IDisposable
         xauthority = Headless.Active ? Headless.XAuthority : null,
         screen = Headless.Active ? new[] { Headless.ScreenW, Headless.ScreenH } : null,
         store = ControlPaths.StoreDir(),
+        profile = Profiles.Current.Name,
         title = _browser.Tabs.Active?.LastTitle,
         url = _browser.Tabs.Active?.LastUrl,
         tabs = _browser.Tabs.All.Count(),

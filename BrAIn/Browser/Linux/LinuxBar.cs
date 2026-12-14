@@ -60,6 +60,7 @@ internal static unsafe partial class LinuxBar
 
         _barHtml = html;
         GLib.Connect(view, "web-process-terminated", (delegate* unmanaged[Cdecl]<IntPtr, int, IntPtr, void>)&OnChromeProcessTerminated);
+        GLib.Connect(view, "decide-policy", (delegate* unmanaged[Cdecl]<IntPtr, IntPtr, int, IntPtr, int>)&OnChromeDecidePolicy);
         WebKit.webkit_web_view_load_html(view, html, "https://brain-bar.invalid/");
         Console.Error.WriteLine("[BrAIn] split: bar view created");
         AttachDebug(win, view);
@@ -215,6 +216,7 @@ internal static unsafe partial class LinuxBar
         _side = view;
         _sideHtml = html;
         GLib.Connect(view, "web-process-terminated", (delegate* unmanaged[Cdecl]<IntPtr, int, IntPtr, void>)&OnChromeProcessTerminated);
+        GLib.Connect(view, "decide-policy", (delegate* unmanaged[Cdecl]<IntPtr, IntPtr, int, IntPtr, int>)&OnChromeDecidePolicy);
         WebKit.webkit_web_view_load_html(view, html, "https://brain-side.invalid/");
         return true;
     }
@@ -264,4 +266,29 @@ internal static unsafe partial class LinuxBar
         if (_side != IntPtr.Zero) Gtk.gtk_widget_hide(_side);
         LinuxWindow.SyncCorners();
     }
+
+    /// <summary>The toolbar and the side panel only ever show BrAIn's own document. Everything they send is trusted (MessageTrust: fromBar),
+    /// so a web page must never load in them: a link dropped on the toolbar, say, would otherwise become a page with every toolbar power.
+    /// Their own document (the brain-bar / brain-side base address) and blank or inline frames load; any other navigation, and any
+    /// new-window request, is refused.</summary>
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+    private static int OnChromeDecidePolicy(IntPtr view, IntPtr decision, int type, IntPtr data)
+    {
+        try
+        {
+            if (type == 2) return 0; // a response for a load that was already allowed: default handling
+            var action = WebKit.webkit_navigation_policy_decision_get_navigation_action(decision);
+            var req = action == IntPtr.Zero ? IntPtr.Zero : WebKit.webkit_navigation_action_get_request(action);
+            var url = GLib.Str(req == IntPtr.Zero ? IntPtr.Zero : WebKit.webkit_uri_request_get_uri(req)) ?? "";
+            if (type == 0 && ChromeOwnUrl(url)) return 0;
+            WebKit.webkit_policy_decision_ignore(decision);
+            Console.Error.WriteLine("[BrAIn] the toolbar/side panel refused to load another document");
+            return 1;
+        }
+        catch { return 0; }
+    }
+
+    internal static bool ChromeOwnUrl(string url)
+        => url.StartsWith("https://brain-bar.invalid/", StringComparison.Ordinal) || url.StartsWith("https://brain-side.invalid/", StringComparison.Ordinal)
+           || url is "about:blank" or "about:srcdoc";
 }

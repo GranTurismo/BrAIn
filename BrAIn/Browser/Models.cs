@@ -4,7 +4,9 @@ public sealed record RectD(double X, double Y, double Width, double Height);
 
 public enum MouseButton { Left, Right, Middle }
 
-public sealed record ConsoleEntry(DateTime Time, string Level, string Text, string? Url, int? Line);
+/// <param name="Tab">The tab that logged it (null: unknown). DevTools and the agent tools show a tab's own messages only.</param>
+/// <param name="Private">Logged by a private tab: never shown for another tab, and dropped when the tab closes.</param>
+public sealed record ConsoleEntry(DateTime Time, string Level, string Text, string? Url, int? Line, Guid? Tab = null, bool Private = false);
 
 public sealed record NetworkEntry(
     DateTime Time,
@@ -18,7 +20,8 @@ public sealed record NetworkEntry(
     Dictionary<string, string>? RequestHeaders = null,
     Dictionary<string, string>? ResponseHeaders = null,
     string? PostData = null,
-    NetExtra? X = null);
+    NetExtra? X = null,
+    string? Tab = null); // short id of the tab whose driver reported it (also for entries without recorder details)
 
 /// <summary>What only the WebKit recorder (Assets/netrec.js) can tell about a request — timing, the response text, WebSocket
 /// frames. Null for entries from the Windows CDP feed, which the panel simply shows without these tabs.</summary>

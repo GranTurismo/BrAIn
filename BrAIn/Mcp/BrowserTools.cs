@@ -516,20 +516,42 @@ public sealed class BrowserTools(BrowserController browser)
         CancellationToken ct = default)
     {
         var t = ResolveTab(tab);
-        var r = await browser.EvalScriptAsync(script, awaitPromise, t, ct);
-        return BrowserController.JsonToText(r);
+        // ask mode: while the script runs, its clicks on a pay / delete / send / agree button are refused (the agent uses
+        // browser_click for those, where the user is asked) — see brain.js armBelt
+        var guard = browser.FullControl ? null : browser.Belt.ScriptGuard(t.LastUrl);
+        if (guard is not null)
+            try { await EnsureLibAsync(t, ct); await browser.EvaluateTextAsync("window.__brain&&window.__brain.armBelt(" + Js(guard) + ")", t, ct); }
+            catch { /* a page without the helper: the text check before the call still applies */ }
+        try
+        {
+            var r = await browser.EvalScriptAsync(script, awaitPromise, t, ct);
+            return BrowserController.JsonToText(r);
+        }
+        catch (JavaScriptException jx)
+        {
+            // the agent needs the script's error to fix it (the SDK hides the text of other exception types)
+            throw new ModelContextProtocol.McpException("The script threw: " + Truncate(jx.Message, 1500));
+        }
+        finally
+        {
+            if (guard is not null)
+                try { await browser.EvaluateTextAsync("window.__brain&&window.__brain.disarmBelt()", t, CancellationToken.None); } catch { }
+        }
     }
 
     // ============================================================== STATE
 
-    [McpServerTool(Name = "browser_console_log"), Description("Recent console messages and page JS errors.")]
+    [McpServerTool(Name = "browser_console_log"), Description("Recent console messages and page JS errors (of one tab when tab is given).")]
     public async Task<string> ConsoleLog(
         [Description("Filter by level: error|warn|info|log|debug")] string? level = null,
         [Description("Max entries")] int last = 50,
         [Description("Clear the buffer after reading")] bool clear = false,
+        [Description("Tab id/prefix: only this tab's messages")] string? tab = null,
         CancellationToken ct = default)
     {
-        var entries = browser.ConsoleLog;
+        // A private tab's messages are shown only when that tab is asked for by name: never in a general read.
+        var only = tab is null ? null : ResolveTab(tab);
+        IReadOnlyList<ConsoleEntry> entries = browser.ConsoleLog.Where(e => only is null ? !e.Private : e.Tab == only.Id).ToList();
         if (level is not null)
             entries = entries.Where(e => e.Level.Equals(level, StringComparison.OrdinalIgnoreCase)).ToList();
         var take = entries.TakeLast(Math.Clamp(last, 1, 500)).ToList();
@@ -581,7 +603,21 @@ public sealed class BrowserTools(BrowserController browser)
         // Fallback: performance entries
         await EnsureLibAsync(t, ct);
         var r = await browser.EvaluateTextAsync("window.__brain.networkLog(0)", t, ct);
-        return r ?? "(no network data)";
+        if (r is null) return "(no network data)";
+        // the page's own list of addresses: secrets in them (?code=, ?sig=, tokens) are hidden like in the recorder's list
+        if (revealSecrets) return r;
+        try
+        {
+            if (System.Text.Json.Nodes.JsonNode.Parse(r) is System.Text.Json.Nodes.JsonArray arr)
+            {
+                foreach (var e in arr)
+                    if (e is System.Text.Json.Nodes.JsonObject o && o["name"] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var u))
+                        o["name"] = NetRedact.Url(u);
+                return arr.ToJsonString();
+            }
+        }
+        catch { }
+        return "(no network data)";
     }
 
     private static string FormatBytes(long n) => n >= 1048576 ? $"{n / 1048576.0:0.#}MB" : n >= 1024 ? $"{n / 1024.0:0.#}KB" : $"{n}B";
@@ -643,14 +679,17 @@ public sealed class BrowserTools(BrowserController browser)
         [Description("Tab id/prefix")] string? tab = null,
         [Description("Return the HAR JSON in the answer instead of (as well as) a file")] bool inline = false,
         [Description("With inline: cut the JSON at this many characters")] int maxChars = 20000,
-        [Description("With inline: show secrets (tokens, cookies, passwords) instead of [redacted]. The user is asked first. (The saved file always holds everything, like Chrome's.)")] bool revealSecrets = false,
+        [Description("Show secrets (tokens, cookies, passwords) instead of [redacted], in the answer and in the saved file. The user is asked first.")] bool revealSecrets = false,
         CancellationToken ct = default)
     {
         var t = ResolveTab(tab);
         await browser.PullNetworkNowAsync(t, ct);
         var entries = browser.NetworkFor(t);
         if (entries.Count == 0) return "No recorded requests. Call browser_network_requests first (it starts recording), reload the page, then export.";
-        var saved = await browser.SaveHarAsync(t);
+        // A private tab leaves nothing on disk; an agent's file has the secrets hidden too (unless the user agreed to show them),
+        // so it can't become a way around the question by reading the file back.
+        if (t.IsPrivate && !inline) return "Not saved: this is a private tab, and nothing it does is written to disk. Use inline=true to get the HAR in the answer.";
+        var saved = t.IsPrivate ? null : await browser.SaveHarAsync(t, redact: !revealSecrets);
         var msg = saved is { } s ? $"Saved {s.Count} requests to {s.Path}" : "(nothing saved)";
         if (!inline) return msg;
         var json = browser.BuildHar(entries, t.LastUrl ?? "", t.LastTitle);

@@ -473,11 +473,12 @@ public static partial class BrowserImporter
     private static JsonElement SqliteJson(string dbPath, string sql)
     {
         if (!File.Exists(dbPath)) return default;
-        var tmp = OperatingSystem.IsLinux() ? LinuxTempDir() // private 0700 folder, libsqlite3 instead of the sqlite3 tool
-            : Path.Combine(Path.GetTempPath(), "brain-imp-" + Guid.NewGuid().ToString("N"));
+        // Copies of another browser's cookie, login and history databases: a new folder only this user can open (0700, made
+        // atomically with a random name; on Windows a new folder in the user's own temp folder), files 0600. Linux prefers the
+        // per-user runtime folder and reads with libsqlite3 instead of the sqlite3 tool.
+        var tmp = OperatingSystem.IsLinux() ? LinuxTempDir() : Directory.CreateTempSubdirectory("brain-imp-").FullName;
         try
         {
-            Directory.CreateDirectory(tmp);
             var copy = Path.Combine(tmp, "db.sqlite");
             CopyDb(dbPath, copy);
             // WAL/journal sidecars carry recent writes — copy them too.
@@ -511,11 +512,15 @@ public static partial class BrowserImporter
             // A plain read-only open, like cp: no lock is requested, so a running browser cannot refuse it,
             // and no process has to be started.
             File.Copy(src, dst, overwrite: true);
+            File.SetUnixFileMode(dst, UnixFileMode.UserRead | UnixFileMode.UserWrite); // (File.Copy gives it the source's mode)
             return;
         }
         if (!OperatingSystem.IsWindows())
         {
+            // created empty and private first: cp then writes into it and keeps its mode
+            using (Cli.Posix.CreatePrivateFile(dst)) { }
             RunTool("cp", src, dst);
+            File.SetUnixFileMode(dst, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             return;
         }
         using var s = new FileStream(src, FileMode.Open, FileAccess.Read,

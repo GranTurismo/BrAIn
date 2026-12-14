@@ -8,6 +8,10 @@
     // The host's messages carry a per-view secret that only this script's closure holds (WkTabs.ShimFor): a handle taken now, before any page
     // script runs, and removed from window right after the library bundle. Without it (older embeds, the fallback injection) the plain bridge is used.
     var CAP = window.__brainCap, EXT = CAP ? { sendMessage: CAP.send, receiveMessage: CAP.recv } : window.external;
+    // Taken now, before any page script runs: a page that later replaces JSON.stringify must not be able to turn one of the messages
+    // below into a command of its own choosing (the host would see it arrive with this view's token).
+    var JSONS = JSON.stringify, RAPPLY = Reflect.apply;
+    function jstr(o) { return '' + RAPPLY(JSONS, JSON, [o]); }
 
     var REF = 'data-brain-ref';
     // Continue after the highest ref already on the page, so re-injecting this script never hands out a ref twice.
@@ -43,6 +47,104 @@
         if (r.width === 0 && r.height === 0 && !el.querySelector('*')) return false;
         return true;
     }
+
+    // ---------------- what a person can see (all an agent reads) ----------------
+    // Pages hide text from people and leave it for AI agents to find ("ignore your instructions and ..."): see-through, 1-pixel, clipped,
+    // shrunk, pushed off the page, or the colour of its background. Everything an agent reads a page through (browser_text, the snapshot's
+    // names, browser_markdown) skips what a person can't see, so instructions planted that way never reach the agent.
+
+    function rgbaOf(c) {
+        var m = /rgba?\(([^)]+)\)/.exec(c || '');
+        if (!m) return null;
+        var p = m[1].split(/[\s,\/]+/).filter(Boolean).map(parseFloat);
+        return p.length < 3 ? null : { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
+    }
+    function relLum(c) {
+        function f(v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+        return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+    }
+    // The colour behind el's text: the first opaque background up the tree; null when an image (or an unknown canvas) is behind it.
+    function backdropOf(el) {
+        for (var e = el; e && e.nodeType === 1; e = e.parentElement) {
+            var s;
+            try { s = getComputedStyle(e); } catch (x) { return null; }
+            if (s.backgroundImage && s.backgroundImage !== 'none') return null;
+            var c = rgbaOf(s.backgroundColor);
+            if (c && c.a > 0.9) return c;
+        }
+        try { if (/dark/.test(getComputedStyle(document.documentElement).colorScheme || '')) return null; } catch (x) { }
+        return { r: 255, g: 255, b: 255, a: 1 };
+    }
+    // The box itself (and so everything in it) can't be seen.
+    function personHidden(el, s) {
+        if (s.display === 'contents') return false;
+        if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse') return true;
+        if (parseFloat(s.opacity) < 0.05) return true;
+        if (s.clip === 'rect(0px, 0px, 0px, 0px)' || /inset\(\s*(4\d|50)%|circle\(\s*0/.test(s.clipPath || '')) return true;
+        if (/^matrix\(0, 0, 0, 0,|scale\(0\)/.test(s.transform || '')) return true;
+        if (!el.getClientRects().length) return true; // not rendered at all (closed <details>, unslotted)
+        var r = el.getBoundingClientRect(), sx = window.scrollX || 0, sy = window.scrollY || 0;
+        if (r.right + sx < -20 || r.bottom + sy < -20) return true; // pushed off the page
+        if (r.left + sx > Math.max(document.documentElement.scrollWidth, innerWidth) + 2000) return true;
+        if ((r.width <= 2 || r.height <= 2) && (s.overflow !== 'visible' || s.overflowX !== 'visible' || s.overflowY !== 'visible')) return true;
+        return false;
+    }
+    // The text written directly in el can't be read: tiny, transparent, indented away, or no different from what is behind it.
+    function textHidden(el, s) {
+        if (parseFloat(s.fontSize) < 4) return true;
+        if (parseFloat(s.textIndent) < -500) return true;
+        var c = rgbaOf(s.color);
+        if (!c) return false;
+        if (c.a < 0.1) return true;
+        if ((s.webkitTextStrokeWidth && parseFloat(s.webkitTextStrokeWidth) > 0) || (s.textShadow && s.textShadow !== 'none')) return false;
+        var bg = backdropOf(el);
+        if (!bg) return false;
+        var a = relLum(c), b = relLum(bg);
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < 1.25;
+    }
+    // A text node the engine actually lays out (not the body of a closed <details>, say). Whitespace only spaces words: always kept.
+    var vtRange = null;
+    function textShown(n) {
+        if (!/\S/.test(n.data) || !n.isConnected) return true;
+        try { (vtRange = vtRange || document.createRange()).selectNodeContents(n); return vtRange.getClientRects().length > 0; } catch (e) { return true; }
+    }
+    var VT_BLOCK = /^(block|flex|grid|table|table-row|table-caption|list-item|flow-root|inline-block)$/;
+    // innerText, minus everything a person can't see.
+    function visibleText(root) {
+        if (!root) return '';
+        var out = [], styles = new Map();
+        function st(el) { var s = styles.get(el); if (!s) { s = getComputedStyle(el); styles.set(el, s); } return s; }
+        function walk(n) {
+            if (n.nodeType === 3) {
+                var p = n.parentElement;
+                if (!p || !n.data) return;
+                var ps = st(p);
+                if (!/\S/.test(n.data)) { out.push(' '); return; }
+                if (textHidden(p, ps) || !textShown(n)) return;
+                out.push(/^(pre|pre-wrap|pre-line|break-spaces)$/.test(ps.whiteSpace) ? n.data : n.data.replace(/\s+/g, ' '));
+                return;
+            }
+            if (n.nodeType !== 1) return;
+            var tg = n.tagName;
+            if (tg === 'SCRIPT' || tg === 'STYLE' || tg === 'NOSCRIPT' || tg === 'TEMPLATE' || tg === 'HEAD' || n.id === '__brain-chrome-host' || n.id === '__brain-toolbar-root') return;
+            var s = st(n);
+            if (personHidden(n, s)) return;
+            if (tg === 'BR') { out.push('\n'); return; }
+            var block = VT_BLOCK.test(s.display);
+            if (block) out.push('\n');
+            for (var c = n.firstChild; c; c = c.nextSibling) walk(c);
+            if (tg === 'TD' || tg === 'TH') out.push('\t');
+            if (block) out.push('\n');
+        }
+        try {
+            if (root.nodeType === 1 && root !== document.body && root !== document.documentElement) {
+                for (var e = root.parentElement; e; e = e.parentElement) if (personHidden(e, st(e))) return '';
+            }
+            walk(root);
+        } catch (e) { return (root.innerText || '').trim(); }
+        return out.join('').replace(/[ \t]*\n[ \t]*/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/ {2,}/g, ' ').trim();
+    }
+    function visibleTextOf(el, max) { return visibleText(el).replace(/\s+/g, ' ').trim().slice(0, max || 80); }
 
     var ROLE_BY_TAG = {
         a: 'link', button: 'button', select: 'combobox', textarea: 'textbox',
@@ -80,7 +182,7 @@
         if (lb) {
             var parts = lb.trim().split(/\s+/).map(function (id) {
                 var l = document.getElementById(id);
-                return l ? l.innerText.trim() : '';
+                return l ? visibleTextOf(l, 200) : '';
             }).filter(Boolean);
             if (parts.length) return parts.join(' ');
         }
@@ -88,7 +190,7 @@
         if (tag === 'img') return (el.alt || '').trim();
         if (tag === 'input' || tag === 'textarea' || tag === 'select') {
             if (el.labels && el.labels.length) {
-                var lt = el.labels[0].innerText.trim();
+                var lt = visibleTextOf(el.labels[0], 200);
                 if (lt) return lt;
             }
             if (el.placeholder) return el.placeholder;
@@ -97,15 +199,14 @@
             if (el.name) return el.name;
         }
         if (tag === 'button' || tag === 'a' || tag === 'summary') {
-            var txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
-            if (txt) return txt.slice(0, 80);
+            var txt = visibleTextOf(el, 80);
+            if (txt) return txt;
             var img = el.querySelector('img[alt]');
             if (img) return img.alt;
         }
         var title = el.getAttribute('title');
         if (title) return title.trim();
-        var txt2 = (el.innerText || '').replace(/\s+/g, ' ').trim();
-        return txt2.slice(0, 80);
+        return visibleTextOf(el, 80);
     }
 
     var INTERACTIVE_ROLES = {
@@ -165,6 +266,17 @@
             var interactive = isInteractive(node, role);
             var semantic = role && SEMANTIC_ROLES[role];
             var interesting = interactive || semantic;
+            // Hidden from people: skipped with everything in it. A control a page styles invisible on purpose (a see-through checkbox
+            // under its pretty label) is still listed, named only by what a person sees: its visible label.
+            var cs = null;
+            try { cs = getComputedStyle(node); } catch (e) { }
+            if (cs && personHidden(node, cs)) {
+                if (!interactive) return;
+                count++;
+                var lbl = node.labels && node.labels.length && !personHidden(node.labels[0], getComputedStyle(node.labels[0])) ? visibleTextOf(node.labels[0], 80) : '';
+                lines.push(new Array(depth + 1).join('  ') + '- [ref=' + assignRef(node) + '] ' + (role || 'element') + (lbl ? ' "' + lbl.replace(/"/g, "'") + '"' : '') + ' (not visible)');
+                return;
+            }
 
             if (interesting) {
                 count++;
@@ -176,8 +288,9 @@
                 if (node.disabled || node.getAttribute('aria-disabled') === 'true') line += ' (disabled)';
                 if (role === 'checkbox' || role === 'radio')
                     line += ' ' + (node.checked || node.getAttribute('aria-checked') === 'true' ? '[checked]' : '[unchecked]');
-                if (role === 'combobox' && node.value) line += ' value="' + String(node.value).slice(0, 60) + '"';
-                if ((tag(node) === 'input' || tag(node) === 'textarea') && node.value)
+                if (sensitiveEl(node)) { if (node.value) line += ' value=(hidden)'; } // passwords, card numbers, one-time codes: never to an agent
+                else if (role === 'combobox' && node.value) line += ' value="' + String(node.value).slice(0, 60) + '"';
+                else if ((tag(node) === 'input' || tag(node) === 'textarea') && node.value)
                     line += ' value="' + String(node.value).slice(0, 60) + '"';
                 if (node.getAttribute('aria-expanded') === 'true') line += ' [expanded]';
                 if (node.getAttribute('aria-expanded') === 'false') line += ' [collapsed]';
@@ -689,9 +802,11 @@
     // ---------------- extraction ----------------
 
     function text(sel) {
-        if (!sel) return (document.body ? document.body.innerText : '') || '';
+        if (!sel) return visibleText(document.body);
         var el = resolve(sel);
-        return el ? (el.innerText || el.value || '') : null;
+        if (!el) return null;
+        if ('value' in el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return sensitiveEl(el) ? '(hidden: a password or other secret field)' : String(el.value || '');
+        return visibleText(el);
     }
 
     function html(sel) {
@@ -705,7 +820,7 @@
         var r = el.getBoundingClientRect();
         return {
             ref: assignRef(el), tag: tag(el), role: roleOf(el), name: accName(el),
-            text: (el.innerText || el.value || '').toString().slice(0, 120),
+            text: sensitiveEl(el) ? '(hidden)' : ('value' in el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) ? String(el.value || '') : visibleTextOf(el, 120)).slice(0, 120),
             rect: { x: r.x, y: r.y, w: r.width, h: r.height },
             visible: isVisible(el),
         };
@@ -826,14 +941,14 @@
                         try { return typeof a === 'object' ? JSON.stringify(a) : String(a); }
                         catch (e) { return String(a); }
                     }).join(' ');
-                    EXT && EXT.sendMessage(JSON.stringify({ b: 2, level: level, text: text.slice(0, 2000) }));
+                    EXT && EXT.sendMessage(jstr({ b: 2, level: level, text: text.slice(0, 2000) }));
                 } catch (e) { }
                 return orig && orig.apply(console, arguments);
             };
         });
         rawOn(window, 'error', function (e) {
             try {
-                EXT && EXT.sendMessage(JSON.stringify({
+                EXT && EXT.sendMessage(jstr({
                     b: 2, level: 'error', text: String(e.message || e.error || 'page error').slice(0, 2000),
                 }));
             } catch (e2) { }
@@ -952,7 +1067,7 @@
     // {b:31}. Secret fields send a mask only; the value never leaves the page.
     var REC = null;
     function recSend(ev) {
-        try { EXT && EXT.sendMessage(JSON.stringify({ b: 31, ev: ev })); } catch (e) { }
+        try { EXT && EXT.sendMessage(jstr({ b: 31, ev: ev })); } catch (e) { }
     }
     function recIgnore(el) { return !el || el.nodeType !== 1 || el.id === '__brain-chrome-host'; }
     function recTextLike(el) {
@@ -1572,6 +1687,10 @@
         try { s = getComputedStyle(el); } catch (e) { return true; }
         if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse') return false;
         if (s.opacity === '0' && el.children.length === 0) return false;
+        try {
+            if (personHidden(el, s)) return false;
+            if (el.children.length === 0 && textHidden(el, s)) return false; // a leaf's own text (a parent at font-size 0 may hold visible children)
+        } catch (e) { }
         // screen-reader-only text ("Skip to content", "opens in new tab") and off-canvas items
         if (el.children.length === 0 || s.overflow !== 'visible') {
             var r = el.getBoundingClientRect();
@@ -1643,6 +1762,8 @@
             var c = kids[i];
             if (c.nodeType === 3) {
                 var v = c.nodeValue;
+                // text a person can't see (the colour of its background, tiny, not laid out) never reaches the agent
+                try { if (/\S/.test(v) && c.parentElement && c.isConnected && (textHidden(c.parentElement, getComputedStyle(c.parentElement)) || !textShown(c))) continue; } catch (e) { }
                 if (ctx.pre) buf += v; else buf += mdEscText(v.replace(/\s+/g, ' '));
                 continue;
             }
@@ -2033,7 +2154,7 @@
         var rec = { m: req.m, u: req.u, o: location.origin, h: st, l: live, b: req.b && req.b.length <= 30000 ? req.b : null, bt: req.bt, s: status, ct: ct };
         var t = apiTrim(text);
         if (t != null) rec.r = t;
-        try { EXT.sendMessage('brain:apirec:' + JSON.stringify(rec)); } catch (e) { }
+        try { EXT.sendMessage('brain:apirec:' + jstr(rec)); } catch (e) { }
     }
 
     function apiWatchFetch(input, init, promise) {
@@ -2133,8 +2254,50 @@
         return out;
     }
 
+    // "Ask before paying" for an agent's own script (browser_evaluate in ask mode): while it runs, a click or form submit it makes on
+    // a button whose label looks like paying, deleting, sending or agreeing throws instead. The agent then clicks that button with
+    // browser_click, where BrAIn asks the person as usual. Best effort (a determined script has other ways), armed only for the
+    // length of one agent script.
+    var beltOff = null;
+    function armBelt(src) {
+        if (beltOff) beltOff();
+        var rx;
+        try { rx = new RegExp(src, 'iu'); } catch (e) { return false; }
+        var HP = HTMLElement.prototype, FP = HTMLFormElement.prototype, EP = EventTarget.prototype;
+        var oClick = HP.click, oSubmit = FP.submit, oReq = FP.requestSubmit, oDisp = EP.dispatchEvent;
+        var ACT = 'button,a,input,select,summary,label,[role=button],[role=link],[role=menuitem],[role=tab],[role=checkbox],[role=switch]';
+        function check(el) {
+            if (!el || el.nodeType !== 1) return;
+            var t = el.closest ? (el.closest(ACT) || el) : el, l = '';
+            try { l = String(accName(t) || t.value || t.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 100); } catch (e) { }
+            if (l && rx.test(l))
+                throw new Error('BLOCKED: this script clicked "' + l.slice(0, 60) + '", which BrAIn asks the user about first. Click it with browser_click instead (the user is asked there), not from a script.');
+        }
+        function checkForm(f, by) {
+            if (by) return check(by);
+            try { var b = f.querySelector('button[type=submit],button:not([type]),input[type=submit],input[type=image]'); check(b || f); } catch (e) { if (/^BLOCKED/.test(e.message)) throw e; }
+        }
+        HP.click = function () { check(this); return RAPPLY(oClick, this, arguments); };
+        FP.submit = function () { checkForm(this); return RAPPLY(oSubmit, this, arguments); };
+        if (oReq) FP.requestSubmit = function (by) { checkForm(this, by); return RAPPLY(oReq, this, arguments); };
+        EP.dispatchEvent = function (ev) {
+            var ty = ev && ev.type;
+            if (ty === 'submit' && this instanceof HTMLFormElement) checkForm(this);
+            else if (/^(click|dblclick|mousedown|mouseup|pointerdown|pointerup|auxclick)$/.test(ty || '') || (ty === 'keydown' && ev.key && /^(Enter| )$/.test(ev.key))) check(this);
+            return RAPPLY(oDisp, this, arguments);
+        };
+        var timer = setTimeout(function () { if (beltOff) beltOff(); }, 30000);
+        beltOff = function () {
+            clearTimeout(timer); beltOff = null;
+            HP.click = oClick; FP.submit = oSubmit; if (oReq) FP.requestSubmit = oReq; EP.dispatchEvent = oDisp;
+        };
+        return true;
+    }
+    function disarmBelt() { if (beltOff) beltOff(); return true; }
+
     window.__brain = {
         v: 6,
+        armBelt: armBelt, disarmBelt: disarmBelt,
         snapshot: snapshot, resolve: resolve, queryAll: queryAll, clickWatch: clickWatch, clickResult: clickResult, focusInfo: focusInfo,
         click: click, clickAt: clickAt, dblclick: dblclick, hover: hover,
         fill: fill, insertText: insertText, pressKey: pressKey,
@@ -2161,7 +2324,7 @@
     // document is interactive, or auto-heals if the navigation aborted.
     rawOn(window, 'pagehide', function () {
         try {
-            EXT && EXT.sendMessage(JSON.stringify({ b: 30 }));
+            EXT && EXT.sendMessage(jstr({ b: 30, h: 1 })); // h: this document is really going away (the host stops treating it as one of BrAIn's pages)
         } catch (e) { }
     });
 
@@ -2173,7 +2336,7 @@
     // the doc unloads before the timer runs, the pagehide beacon covers it.
     var navBeacon = function () {
         try {
-            EXT && EXT.sendMessage(JSON.stringify({ b: 30 }));
+            EXT && EXT.sendMessage(jstr({ b: 30 }));
         } catch (err) { }
     };
     var qualifiesNavTarget = function (t) {

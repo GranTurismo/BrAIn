@@ -45,6 +45,43 @@ internal static class WkClipboard
         finally { if (img != IntPtr.Zero) ObjC.Send(img, ObjC.Sel("release")); }
     }
 
+    // The convention password managers use (nspasteboard.org): clipboard-history apps skip it, Universal Clipboard doesn't sync it.
+    private const string Concealed = "org.nspasteboard.ConcealedType", Transient = "org.nspasteboard.TransientType";
+
+    /// <summary>Copies a secret (a saved password): marked concealed and transient. Returns the pasteboard's change count after it.</summary>
+    public static long SetSecret(string text)
+    {
+        var pb = ObjC.Send(ObjC.GetClass("NSPasteboard"), ObjC.Sel("generalPasteboard"));
+        if (pb == IntPtr.Zero) return -1;
+        ObjC.Send(pb, ObjC.Sel("clearContents"));
+        ObjC.Send(pb, ObjC.Sel("setString:forType:"), ObjC.NsString(text), ObjC.NsString("public.utf8-plain-text"));
+        ObjC.Send(pb, ObjC.Sel("setString:forType:"), ObjC.NsString(""), ObjC.NsString(Concealed));
+        ObjC.Send(pb, ObjC.Sel("setString:forType:"), ObjC.NsString(""), ObjC.NsString(Transient));
+        return ChangeCount();
+    }
+
+    public static long ChangeCount()
+    {
+        var pb = ObjC.Send(ObjC.GetClass("NSPasteboard"), ObjC.Sel("generalPasteboard"));
+        return pb == IntPtr.Zero ? -1 : (long)ObjC.Send(pb, ObjC.Sel("changeCount"));
+    }
+
+    public static void Clear()
+    {
+        var pb = ObjC.Send(ObjC.GetClass("NSPasteboard"), ObjC.Sel("generalPasteboard"));
+        if (pb != IntPtr.Zero) ObjC.Send(pb, ObjC.Sel("clearContents"));
+    }
+
+    /// <summary>The clipboard holds something an app marked secret (a password manager's copy, BrAIn's own).</summary>
+    public static bool HoldsSecret()
+    {
+        var pb = ObjC.Send(ObjC.GetClass("NSPasteboard"), ObjC.Sel("generalPasteboard"));
+        if (pb == IntPtr.Zero) return false;
+        foreach (var t in new[] { Concealed, Transient, "com.agilebits.onepassword", "de.petermaurer.TransientPasteboardType" })
+            if (ObjC.Send(pb, ObjC.Sel("dataForType:"), ObjC.NsString(t)) != IntPtr.Zero) return true;
+        return false;
+    }
+
     public static bool SetText(string text)
     {
         var pb = ObjC.Send(ObjC.GetClass("NSPasteboard"), ObjC.Sel("generalPasteboard"));

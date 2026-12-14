@@ -280,9 +280,9 @@ public sealed class WebKitDriver : DriverBase
             "try{" +
             "var __r=(" + expression + ");" +
             "if(" + awaitFlag + "&&__r&&typeof __r.then==='function'){" +
-            "__r.then(function(v){__fin(true,v)},function(e){__fin(false,String(e&&e.stack||e))});" +
+            "__r.then(function(v){__fin(true,v)},function(e){__fin(false,(e&&e.message!=null?String(e.name||'Error')+': '+e.message+(e.stack?'\\n'+e.stack:''):String(e)))});" +
             "} else { __fin(true,__r); }" +
-            "}catch(e){ __fin(false,String(e&&e.stack||e)); }" +
+            "}catch(e){ __fin(false,(e&&e.message!=null?String(e.name||'Error')+': '+e.message+(e.stack?'\\n'+e.stack:''):String(e))); }" +
             "})();";
     }
 
@@ -312,12 +312,12 @@ public sealed class WebKitDriver : DriverBase
             "try{" +
             "var __r=(0,eval)(" + scriptJson + ");" +
             "if(" + awaitFlag + "&&__r&&typeof __r.then==='function'){" +
-            "__r.then(function(v){__fin(true,v)},function(e){__fin(false,String(e&&e.stack||e))});" +
+            "__r.then(function(v){__fin(true,v)},function(e){__fin(false,(e&&e.message!=null?String(e.name||'Error')+': '+e.message+(e.stack?'\\n'+e.stack:''):String(e)))});" +
             "} else { __fin(true,__r); }" +
             // A SyntaxError means nothing ran (e.g. a top-level 'return') —
             // hand the source to the function-body envelopes instead.
             "}catch(__ce){if(__ce instanceof SyntaxError){__fin(true,{__ce:true})}" +
-            "else{__fin(false,String(__ce&&__ce.stack||__ce))}}" +
+            "else{__fin(false,(__ce&&__ce.message!=null?String(__ce.name||'Error')+': '+__ce.message+(__ce.stack?'\\n'+__ce.stack:''):String(__ce)))}}" +
             "})();";
     }
 
@@ -343,9 +343,9 @@ public sealed class WebKitDriver : DriverBase
             "try{" +
             "var __r=(function(){return (" + script + "\n);})();" +
             "if(" + awaitFlag + "&&__r&&typeof __r.then==='function'){" +
-            "__r.then(function(v){__fin(true,v)},function(e){__fin(false,String(e&&e.stack||e))});" +
+            "__r.then(function(v){__fin(true,v)},function(e){__fin(false,(e&&e.message!=null?String(e.name||'Error')+': '+e.message+(e.stack?'\\n'+e.stack:''):String(e)))});" +
             "} else { __fin(true,__r); }" +
-            "}catch(e){ __fin(false,String(e&&e.stack||e)); }" +
+            "}catch(e){ __fin(false,(e&&e.message!=null?String(e.name||'Error')+': '+e.message+(e.stack?'\\n'+e.stack:''):String(e))); }" +
             "})();";
     }
 
@@ -365,9 +365,9 @@ public sealed class WebKitDriver : DriverBase
             "try{" +
             "var __r=(function(){" + script + "\n})();" +
             "if(" + awaitFlag + "&&__r&&typeof __r.then==='function'){" +
-            "__r.then(function(v){__fin(true,v)},function(e){__fin(false,String(e&&e.stack||e))});" +
+            "__r.then(function(v){__fin(true,v)},function(e){__fin(false,(e&&e.message!=null?String(e.name||'Error')+': '+e.message+(e.stack?'\\n'+e.stack:''):String(e)))});" +
             "} else { __fin(true,__r); }" +
-            "}catch(e){ __fin(false,String(e&&e.stack||e)); }" +
+            "}catch(e){ __fin(false,(e&&e.message!=null?String(e.name||'Error')+': '+e.message+(e.stack?'\\n'+e.stack:''):String(e))); }" +
             "})();";
     }
 
@@ -1063,6 +1063,7 @@ public sealed class WebKitDriver : DriverBase
                         if (Controller.IsStaleDocUrl(url)) return;
                         Controller.ClearStaleDoc();
                         // the shared webview shows the doc owner's page, not necessarily the driver's own tab
+                        if (MessageTrust.IsInternalUrl(url)) return; // only the host names BrAIn's own pages
                         BrowserController.SetTabUrl(Controller.DocOwner ?? Tab, url);
                         if (!loading) { RaiseLoadStarted(); RaiseLoadCompleted(); }
                     }
@@ -1101,8 +1102,9 @@ public sealed class WebKitDriver : DriverBase
                 {
                     _watchedUrl = url;
                     // Raw-HTML pages (start page, history…) and empty views report
-                    // about:blank; their logical URL is tracked by the controller.
-                    if (url == "about:blank") return;
+                    // about:blank; their logical URL is tracked by the controller. No about: address is ever taken from the
+                    // engine: a page can send a tab to "about:passwords" itself, and that must not make it one of BrAIn's pages.
+                    if (url.StartsWith("about:", StringComparison.OrdinalIgnoreCase)) return;
                     BrowserController.SetTabUrl(Tab, url);
                     if (!loading) { RaiseLoadStarted(); RaiseLoadCompleted(); }
                 }

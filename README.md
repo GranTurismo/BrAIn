@@ -166,7 +166,8 @@ brain help                           # everything else: wait, select, check, scr
 
 Each command is one MCP tool call over a private Unix socket in BrAIn's data folder (only your account can open it), so
 it has exactly the abilities, safety checks and activity log of an AI agent. `brain tools` lists every tool and
-`brain call <tool> key=value …` calls any of them. Exit status is 0 on success and 1 when the page said no (an
+`brain call <tool> key=value …` calls any of them. Commands go to the main profile; `brain --profile Work …` sends
+them to another one (see [Profiles](#profiles--a-separate-you-for-work-home-or-a-client)). Exit status is 0 on success and 1 when the page said no (an
 element that is not there, a `wait` that timed out). `brain start` / `brain stop` / `brain status` manage the
 background browser; on macOS `brain start` opens the normal app with its window, and `brain start --headless` one
 without a window, for `brain view`.
@@ -389,6 +390,27 @@ Notes on the design:
   crashes. WebView2 environments sharing a folder share a browser process (which
   would break the per-instance debug port), so a second BrAIn running at the
   same time gets a temporary per-process profile (`profile-<pid>`) instead.
+
+## Profiles — a separate you for work, home or a client
+
+A profile has its own **sign-ins and cookies**, **saved passwords**, **history**, **bookmarks**, **session**, **site
+scripts**, **camera/mic choices**, **settings** (search engine, toolbar, shortcuts) and **colour**. Each profile opens
+in a window of its own, and several can be open at once.
+
+- **Make and manage them** on `about:profiles` (⋮ → Profile → Manage profiles…): add, rename, pick a colour, open,
+  delete. A profile can't be deleted while its window is open. Deleting one removes everything it kept.
+- **Switch** with the round button next to the Agent sparkle, or ⋮ → Profile. A profile that is already open comes to the front.
+- **Tell them apart:** the window title says `BrAIn · Work`. The toolbar and BrAIn's pages take the profile's colour,
+  and on macOS the Dock icon shows its name.
+- **Where it lives:** what you had before profiles is the main profile, **Personal**, and stays where it was. Every
+  other profile has a folder under `profiles/<id>` in BrAIn's data folder. On macOS its sign-ins are in a WebKit store
+  of its own, which needs **macOS 14 (Sonoma)** or newer; on macOS 13 you get only the main profile.
+- **From the command line:** `brain profiles` lists them, and every command takes `--profile <name>`:
+  `brain --profile Work open mail.example.com`. `BrAIn --profile Work` opens that profile's window.
+- **AI apps** connected with *Connect your AI* use the main profile. To let an AI drive another one, give it
+  `BrAIn --profile Work mcp`.
+- **Updates:** the window that installs an update closes the other profiles' windows first (they keep their tabs) and
+  opens them all again afterwards.
 
 ## Rewind — time travel for pages
 

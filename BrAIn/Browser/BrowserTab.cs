@@ -28,6 +28,11 @@ public sealed class BrowserTab
     /// Zero until the view is created; zero again once the tab is closed.</summary>
     public IntPtr NativeView { get; set; }
 
+    /// <summary>The view is showing a page BrAIn rendered itself (about:history, about:passwords...), as far as the host knows: set when
+    /// the host loads one, cleared the moment that document reports it is going away (brain.js pagehide beacon) or anything else loads.
+    /// Pushes meant for BrAIn's pages (whole history, bookmarks) need it, so a document that replaced one of them can't receive them.</summary>
+    public bool InternalDoc { get; set; }
+
     /// <summary>DevTools network recorder: the newest document of this tab it has reported (older ones are history).</summary>
     public string? NetDoc { get; set; }
 

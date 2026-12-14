@@ -18,10 +18,15 @@ internal static class PageFeed
     private static readonly HashSet<int> Allowed = new() { 9, 10, 11, 12, 13, 14, 15, 22, 23, 24, 26, 28, 40, 48, 60, 71, 72, 73, 74, 97, 98, 102 };
 
     /// <summary>State fields that describe the user's browsing rather than this page.</summary>
-    private static readonly string[] StateDrop = { "hist", "bmarks", "sess", "keys", "sel", "rws", "tbh", "tbx", "us", "api" };
+    private static readonly string[] StateDrop = { "hist", "bmarks", "sess", "keys", "sel", "rws", "tbh", "tbx", "us", "api", "pf", "pfs" };
+
+    /// <summary>State fields about the tab in front: a page in a background tab must not learn which site the user is looking at
+    /// (its quick controls, bookmark star, private flag, agent status).</summary>
+    private static readonly string[] ForegroundOnly = { "qc", "bm", "privActive", "ag" };
 
     /// <summary>The push for a web page, or null when the page must not get it.</summary>
-    public static string? ForWebPage(string json, BrowserTab tab)
+    /// <param name="foreground">The receiving tab is the one shown.</param>
+    public static string? ForWebPage(string json, BrowserTab tab, bool foreground = true)
     {
         var kind = KindOf(json);
         if (kind < 0 || !Allowed.Contains(kind)) return null;
@@ -41,6 +46,7 @@ internal static class PageFeed
             }
             if (JsonNode.Parse(json) is not JsonObject state) return null;
             foreach (var k in StateDrop) state.Remove(k);
+            if (!foreground) foreach (var k in ForegroundOnly) state.Remove(k);
             // the page knows its own tab; it does not need to know about the others
             var mine = tab.Id.ToString("N")[..8];
             var own = (state["tabs"] as JsonArray)?.FirstOrDefault(t => t?["id"]?.GetValue<string>() == mine);

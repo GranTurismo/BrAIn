@@ -367,7 +367,7 @@ internal sealed class Painter(Term t, TermCaps caps)
                     if (modeOf[i] < 0) modeOf[i] = Mode(f, c * K, run.Row * M, K, M);
                     var back = modeOf[i];
                     var fore = Readable(run.Fg, back, (run.Flags & 8) != 0);
-                    ch[i] = rune.Value < 32 ? " " : rune.ToString();
+                    ch[i] = rune.Value < 32 || rune.Value is >= 0x7F and <= 0x9F ? " " : rune.ToString(); // no C0/DEL/C1 control from the page
                     fg[i] = fore; bg[i] = back; at[i] = (byte)run.Flags;
                     if (w == 2 && c + 1 < Cols) { ch[i + 1] = ""; fg[i + 1] = fore; bg[i + 1] = back; at[i + 1] = at[i]; }
                     c += w;
@@ -473,6 +473,10 @@ internal sealed class Painter(Term t, TermCaps caps)
     /// <summary>The last row: reverse video, <paramref name="left"/> and <paramref name="right"/> fitted to the width.</summary>
     internal void Status(string left, string right)
     {
+        // the left part carries the page's title, flashed messages and typed addresses: no control characters may reach the
+        // terminal from there (only this method's own escape sequences below)
+        left = CliMain.TermSafe(left, keepLines: false);
+        right = CliMain.TermSafe(right, keepLines: false);
         var w = Cols;
         if (left.Length + right.Length + 1 > w) right = "";
         if (left.Length > w) left = left[..w];

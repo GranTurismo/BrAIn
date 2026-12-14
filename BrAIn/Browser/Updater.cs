@@ -67,7 +67,8 @@ public sealed class Updater
     private CancellationTokenSource? _dlCts;
     private RelAsset? _asset;
     private RelAsset? _sig;        // the signature file that goes with _asset (see UpdateTrust)
-    private string? _file;          // downloaded installer/dmg/tarball, ready to apply
+    private string? _file;          // downloaded installer/dmg/tarball, ready to apply (alone in a private folder: NewUpdateDir)
+    private string? _fileSha;       // its verified sha256 (hex): checked again right before it is installed
     private int _applying;          // Linux: the archive is being unpacked / handed to the helper
     private DateTime _checkedAt;
 
@@ -223,6 +224,7 @@ public sealed class Updater
     {
         RelAsset? asset, sigAsset;
         string version;
+        string? stale;
         CancellationTokenSource cts;
         lock (_lock)
         {
@@ -230,14 +232,20 @@ public sealed class Updater
             asset = _asset; sigAsset = _sig; version = _version;
             _phase = Phase.Downloading; _pct = 0; _got = 0; _size = asset.Size; _error = "";
             _dlCts = cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            stale = _file; _file = null; _fileSha = null;   // an earlier download that was never installed
         }
         try { Changed?.Invoke(); } catch { }
+        DeleteDownload(stale);
 
-        var tmp = Path.Combine(UpdateDir(), "brain-update-" + Path.GetFileName(asset.Name));
+        // One folder per download, private to this user (nobody else can read the file, swap it before it is checked or
+        // installed, or plant a link at its name), and one file per process: every open profile is a BrAIn process with an
+        // updater of its own.
+        var tmp = "";
         try
         {
+            tmp = Path.Combine(NewUpdateDir(), $"brain-update-{Environment.ProcessId}-" + Path.GetFileName(asset.Name));
             await using (var src = await Http.GetStreamAsync(asset.Url, cts.Token))
-            await using (var dst = File.Create(tmp))
+            await using (var dst = Cli.Posix.CreatePrivateFile(tmp))
             {
                 var buf = new byte[256 * 1024];
                 long got = 0;
@@ -283,18 +291,18 @@ public sealed class Updater
             if (!UpdateTrust.Verify(version, asset.Name, hex, signature))
                 throw new InvalidOperationException("the signature of this update is not valid, so it will not be installed");
 
-            lock (_lock) _file = tmp;
+            lock (_lock) { _file = tmp; _fileSha = hex; }
             Set(Phase.Ready, pct: 100);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested && !ct.IsCancellationRequested)
         {
             // the user pressed Cancel: back to "update available"
-            try { File.Delete(tmp); } catch { }
+            DeleteDownload(tmp);
             Set(Phase.Available);
         }
         catch (Exception ex)
         {
-            try { File.Delete(tmp); } catch { }
+            DeleteDownload(tmp);
             Set(Phase.Error, err: Friendly(ex));
         }
         finally
@@ -318,12 +326,30 @@ public sealed class Updater
         if (p == Phase.Ready) await ApplyAsync();
     }
 
+    /// <summary>Runs before the app is replaced; a non-null answer says why it can't be yet (the update waits). BrAIn uses it to
+    /// close the other profiles' windows, which run from the same app.</summary>
+    public Func<string?>? BeforeApply { get; set; }
+
     /// <summary>Show "installing" for a beat so the user sees what is happening, then hand off and exit.</summary>
     public async Task ApplyAsync()
     {
         lock (_lock) { if (_phase != Phase.Ready || _file is null) return; }
         Set(Phase.Installing, pct: 100);
-        await Task.Delay(1400);
+        var started = DateTime.UtcNow;
+        if (BeforeApply is { } before)
+        {
+            string? why;
+            try { why = await Task.Run(before); }
+            catch (Exception ex) { why = ex.Message; }
+            if (why is not null)
+            {
+                // the download stays: the next click installs it without fetching it again
+                Set(Phase.Ready, pct: 100, err: why);
+                return;
+            }
+        }
+        var left = TimeSpan.FromMilliseconds(1400) - (DateTime.UtcNow - started);
+        if (left > TimeSpan.Zero) await Task.Delay(left);
         try { ApplyAndRelaunch(); }
         catch (Exception ex) { Set(Phase.Error, err: ex.Message); }
     }
@@ -331,36 +357,51 @@ public sealed class Updater
     /// <summary>Hand off to the platform installer and exit so it can replace us.</summary>
     public void ApplyAndRelaunch()
     {
-        string? file;
+        string? file, sha;
         lock (_lock)
         {
             if (_phase is not (Phase.Ready or Phase.Installing) || _file is null) return;
-            file = _file;
+            file = _file; sha = _fileSha;
         }
         var root = InstallRoot();   // outside the lock: on Linux this reads the install folder
         if (root is null) { Set(Phase.Error, err: "cannot locate the installed app"); return; }
 
+        // The download may have waited on disk for hours since it was verified: what is installed must still be exactly that file.
+        if (sha is null || !HasSha256(file, sha))
+        {
+            lock (_lock) { if (_file == file) { _file = null; _fileSha = null; } }
+            DeleteDownload(file);
+            Set(Phase.Error, err: "the downloaded update changed after it was checked, so it will not be installed — try again");
+            return;
+        }
+        var dir = Path.GetDirectoryName(file)!;   // the download's own private folder (NewUpdateDir): the script goes there too
+
         if (OperatingSystem.IsMacOS())
         {
             // A detached script swaps the .app once this process is gone.
-            // The file, the app and the process id reach the script as ARGUMENTS, never pasted into its text: nothing in a name or a
-            // path can become shell code. (The bundle is also checked to be intact before it replaces the installed one.)
-            var script = Path.Combine(Path.GetTempPath(), "brain-update.sh");
-            File.WriteAllText(script, """
+            // The file, the app, the process id and the checksum reach the script as ARGUMENTS, never pasted into its text:
+            // nothing in a name or a path can become shell code. The disk image's sha256 is checked once more right before it is
+            // opened (a mismatch installs nothing), and the bundle is checked to be intact before it replaces the installed one.
+            var script = Path.Combine(dir, "brain-update.sh");
+            WritePrivate(script, """
                 #!/bin/bash
-                PID=$1 FILE=$2 ROOT=$3 SELF=$0
+                PID=$1 FILE=$2 ROOT=$3 SUM=$4 SELF=$0
                 while kill -0 "$PID" 2>/dev/null; do sleep 0.2; done
-                MNT=$(hdiutil attach -nobrowse -readonly "$FILE" | grep -o '/Volumes/.*' | head -1)
-                if [ -n "$MNT" ] && codesign --verify --deep --strict "$MNT/BrAIn.app" 2>/dev/null; then
-                  ditto "$MNT/BrAIn.app" "$ROOT"
+                GOT=$(/usr/bin/shasum -a 256 "$FILE" 2>/dev/null); GOT=${GOT%% *}
+                if [ -n "$SUM" ] && [ "$GOT" = "$SUM" ]; then
+                  MNT=$(hdiutil attach -nobrowse -readonly "$FILE" | grep -o '/Volumes/.*' | head -1)
+                  if [ -n "$MNT" ] && codesign --verify --deep --strict "$MNT/BrAIn.app" 2>/dev/null; then
+                    ditto "$MNT/BrAIn.app" "$ROOT"
+                  fi
+                  [ -n "$MNT" ] && hdiutil detach "$MNT" -quiet
                 fi
-                [ -n "$MNT" ] && hdiutil detach "$MNT" -quiet
                 rm -f "$FILE"
                 open "$ROOT"
                 rm -f "$SELF"
+                rmdir "${SELF%/*}" 2>/dev/null
                 """);
             var psi = new ProcessStartInfo("/bin/bash") { CreateNoWindow = true, UseShellExecute = false };
-            foreach (var a in new[] { script, Environment.ProcessId.ToString(), file, root }) psi.ArgumentList.Add(a);
+            foreach (var a in new[] { script, Environment.ProcessId.ToString(), file, root, sha.ToLowerInvariant() }) psi.ArgumentList.Add(a);
             Process.Start(psi);
             Environment.Exit(0);
         }
@@ -368,10 +409,11 @@ public sealed class Updater
         {
             // Silent install, then relaunch once the installer exits. The NSIS
             // package carries its own UAC elevation, so one consent prompt shows.
-            var script = Path.Combine(Path.GetTempPath(), "brain-update.cmd");
-            File.WriteAllText(script,
+            var script = Path.Combine(dir, "brain-update.cmd");
+            WritePrivate(script,
                 $"@echo off\r\nstart /wait \"\" \"{file}\" /S\r\nstart \"\" \"{Path.Combine(root, "BrAIn.exe")}\"\r\ndel \"{file}\"\r\ndel \"%~f0\"\r\n");
-            Process.Start(new ProcessStartInfo("cmd.exe", "/c " + script)
+            // the script's path quoted for cmd: /s /c ""<path>"" runs exactly that file, whatever spaces or & ( ) the path holds
+            Process.Start(new ProcessStartInfo("cmd.exe", "/s /c \"\"" + script + "\"\"")
             { CreateNoWindow = true, UseShellExecute = false });
             Environment.Exit(0);
         }
@@ -385,8 +427,8 @@ public sealed class Updater
             catch
             {
                 Volatile.Write(ref _applying, 0);
-                try { File.Delete(file!); } catch { }   // whatever it was, it is no good: "Try again" downloads a new one
-                lock (_lock) _file = null;
+                DeleteDownload(file);   // whatever it was, it is no good: "Try again" downloads a new one
+                lock (_lock) { _file = null; _fileSha = null; }
                 throw;
             }
             try { StartLinuxHelper(file!, root, fresh); }
@@ -535,9 +577,9 @@ public sealed class Updater
     /// neither dies with a closing terminal nor keeps an MCP client's stdio open after the app is gone).</summary>
     private void StartLinuxHelper(string archive, string root, string fresh)
     {
-        var dir = Path.GetDirectoryName(archive)!;
+        var dir = Path.GetDirectoryName(archive)!;   // the download's own private folder (NewUpdateDir)
         var script = Path.Combine(dir, "brain-update.sh");
-        File.WriteAllText(script, LinuxHelper.Replace("\r\n", "\n"));
+        WritePrivate(script, LinuxHelper.Replace("\r\n", "\n"));
         var storeDir = Path.Combine(OsPaths.LocalAppData(), "BrAIn");
         try { Directory.CreateDirectory(storeDir); } catch { storeDir = dir; }
         var psi = new ProcessStartInfo("/bin/sh")
@@ -613,20 +655,59 @@ public sealed class Updater
         fi
         say "done"
         rm -f "$0"
+        rmdir "${0%/*}" 2>/dev/null
         """;
 
-    private static string UpdateDir()
+    /// <summary>A new folder for one download and its installer script that only this user can open (0700 on macOS/Linux; on
+    /// Windows a fresh folder in the user's own temp folder): another account cannot read the download, replace it between the
+    /// check and the install, or plant a link at a name it can guess. Every download gets its own (profiles update in parallel).
+    /// macOS and Windows: a new random folder in the temporary folder (TMPDIR is the user's private one, see Cli/Posix.cs; even
+    /// in /tmp the folder itself is 0700). Linux: under ~/.cache/BrAIn/update — not a shared /tmp, nor a RAM-backed one.</summary>
+    private static string NewUpdateDir()
     {
-        if (!OperatingSystem.IsLinux()) return Path.GetTempPath();
-        // Linux: a private folder of the user's own, not a shared /tmp where another user could plant a link at the
-        // predictable file name (the download and the helper script are written there).
+        if (OperatingSystem.IsLinux())
+        {
+            try
+            {
+                const UnixFileMode Private = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+                var parent = Path.Combine(OsPaths.CacheHome(), "BrAIn", "update");
+                Directory.CreateDirectory(parent, Private);
+                var dir = Path.Combine(parent, $"{Environment.ProcessId}-{Guid.NewGuid():N}");
+                Directory.CreateDirectory(dir, Private);
+                return dir;
+            }
+            catch { /* the temp folder below */ }
+        }
+        return Directory.CreateTempSubdirectory("brain-update-").FullName;
+    }
+
+    /// <summary>Removes a download and the private folder made for it.</summary>
+    private static void DeleteDownload(string? file)
+    {
+        if (string.IsNullOrEmpty(file)) return;
+        try { File.Delete(file); } catch { }
+        // only ever a folder NewUpdateDir made: temp/brain-update-XXXXXX, or ~/.cache/BrAIn/update/<pid>-<guid>
+        var dir = Path.GetDirectoryName(file);
+        if (string.IsNullOrEmpty(dir)) return;
+        if (Path.GetFileName(dir).StartsWith("brain-update-", StringComparison.Ordinal) || Path.GetFileName(Path.GetDirectoryName(dir)) == "update")
+            TryDeleteTree(dir);
+    }
+
+    /// <summary>A new file only this user can read (an installer script); one left from an attempt that did not start is replaced.</summary>
+    private static void WritePrivate(string path, string text)
+    {
+        try { File.Delete(path); } catch { }
+        Cli.Posix.WritePrivateFile(path, new System.Text.UTF8Encoding(false).GetBytes(text));
+    }
+
+    private static bool HasSha256(string file, string hex)
+    {
         try
         {
-            var dir = Path.Combine(OsPaths.CacheHome(), "BrAIn", "update");
-            Directory.CreateDirectory(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            return dir;
+            using var fs = File.OpenRead(file);
+            return Convert.ToHexString(SHA256.HashData(fs)).Equals(hex, StringComparison.OrdinalIgnoreCase);
         }
-        catch { return Directory.CreateTempSubdirectory("brain-update-").FullName; }
+        catch { return false; }
     }
 
     private static string NoApplyReason()

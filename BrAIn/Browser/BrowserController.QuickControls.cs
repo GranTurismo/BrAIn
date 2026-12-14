@@ -220,7 +220,7 @@ public sealed partial class BrowserController
     private bool QcBlocksPopup(BrowserTab? tab, string openerUrl, string url)
     {
         if (_noToolbar || !QcOn(tab, "popups", openerUrl)) return false;
-        Log($"pop-up blocked: {url}");
+        if (tab?.IsPrivate != true) Log($"pop-up blocked: {Downloads.LogSite(url)}"); // the site only, and nothing for a private tab
         if (tab is null) return true;
         tab.PopupsBlocked++;
         tab.PopupOpener = openerUrl;

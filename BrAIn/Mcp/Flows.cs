@@ -498,6 +498,16 @@ public sealed class FlowService
     {
         var args = (JsonObject)Substitute(step.Args, values)!;
 
+        // A flow's steps call the tools directly: the limits the agent gate puts on the same tools hold here too.
+        var on = args["tab"]?.ToString() is { Length: > 0 } tid ? _browser.Tabs.FindByPrefix(tid) : _browser.Tabs.Active;
+        if (on is not null && !ActivityLog.OffPageTools.Contains(step.Tool))
+        {
+            if (ActivityLog.IsPasswordPage(on.LastUrl)) return "ERROR: BLOCKED: BrAIn's saved-passwords page is off limits to agents and flows.";
+            if (_browser.DocUrlOf(on) is { } du && du.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+                && PathGuard.Sensitive(du, _browser.StoreDir) is { } why)
+                return "ERROR: " + PathGuard.Refusal(why);
+        }
+
         // Element steps: find the first locator that resolves, waiting for the page.
         if (args["element"] is JsonValue ev && ev.TryGetValue<string>(out var primary) && primary.Length > 0
             && ActivityLog.ElementTools.Contains(step.Tool))
