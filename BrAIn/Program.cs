@@ -197,6 +197,7 @@ public static class Program
             .WithTools<FlowTools>()
             .WithTools<UserScriptTools>()
             .WithTools<ApiTools>()
+            .WithTools<WatchTools>()
             // Record every tool call (primitives and flow_* alike) in calls.jsonl.
             .WithRequestFilters(f => f.AddCallToolFilter(ActivityRecorder.Create(controller, controller.Activity)));
 

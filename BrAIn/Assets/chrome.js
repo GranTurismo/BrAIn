@@ -679,6 +679,7 @@
         paintGhost(sh);
         paintUpd(sh);
         paintProfile(sh);
+        paintWtDot(sh);
         // Signature check: state pushes arrive on every load event; reconcile
         // only when tab data actually changed.
         var sig = ((state.loading && loadSlow) ? 'L' : '.');
@@ -1144,6 +1145,8 @@
             items.push(null);
         }
         if (hasSel) { items.push(['copy', 'Copy']); items.push(['mdsel', 'Copy as Markdown']); items.push(null); }
+        var wtEl = wtTarget(target);
+        if (wtEl) { items.push(['wtadd', 'Watch this for changes']); items.push(null); }
         var afForm = pwFields()[0] || null;   // a login form on the page: its saved logins are one click away
         if (afForm && pwCreds && pwCreds.length) { pwAutofillItems().forEach(function (it) { items.push(it); }); items.push(null); }
         items.push(['back', 'Back']);
@@ -1186,6 +1189,7 @@
                 else if (c === 'newprivtab') openNewTab(true);
                 else if (c === 'inspect') inspectEl(sh, pgMenuTarget);
                 else if (c.indexOf('af:') === 0) pwAutofill(afForm, +c.slice(3));
+                else if (c === 'wtadd') wtAdd(sh, wtEl);
                 else send(c); // back/forward/reload
             });
         });
@@ -1197,6 +1201,392 @@
     }
 
     var pgMenuTarget = null;
+
+    // ---------------- Watch this (host: BrowserController.Watches.cs) ----------------
+    // Page view: "Watch this for changes" in the page menu takes the value under the pointer (a "$" or the cents climb up to the
+    // whole price), describes how to find it again (a selector, and a looser one) and sends wtadd; a ring and a pill show what is
+    // watched now. b:122 points at it after "Open page", with what it was before. Toolbar view: b:120 drops the change card, which
+    // strikes the old value and rolls the new one in, digit by digit; it folds back into the ⋮ button, where Watching lives.
+    var WT_EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+        '<path d="M2 12c2.7-4.6 6.2-7 10-7s7.3 2.4 10 7c-2.7 4.6-6.2 7-10 7S4.7 16.6 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+    function wtText(el) {
+        var t = ((el && (el.innerText || el.textContent)) || '').replace(/\s+/g, ' ').trim();
+        var m = /^(.{1,80}?)\s*\1$/.exec(t); // "$329.99 $329.99": a screen-reader copy beside the visible one
+        return m ? m[1] : t;
+    }
+    var WT_VALUEISH = /^[\s\d.,:'\u2019\u00a0\u202f\-\u2212+%$\u20ac\u00a3\u00a5\u20be\u20bd\u20b9\u00a2]*$/;
+    var WT_WORDY = /[0-9A-Za-z\u00c0-\u024f\u0370-\u1fff\u2c00-\ud7ff]/g;
+    function wtTarget(t) {
+        if (ROLE !== 'page' || INTERNAL_DOC || window.top !== window || !/^https?:$/.test(location.protocol)) return null;
+        if (state.privActive || state.ghost || (state.wt && state.wt.ok === false) || /Win/.test(navigator.platform)) return null; // Windows: not built yet
+        var el = t && t.nodeType === 1 ? t : t && t.parentElement;
+        if (!el || el === document.body || el === document.documentElement || el.id === HOST_ID) return null;
+        // a fragment of a value ("$", the cents, an icon) climbs to the value it belongs to — never into the words around it
+        for (var i = 0; i < 3 && el.parentElement && el.parentElement !== document.body; i++) {
+            var own = wtText(el), up = wtText(el.parentElement);
+            if (!up || up.length > 40) break;
+            var frag = (own.match(WT_WORDY) || []).length < 2;
+            if (!(frag || (WT_VALUEISH.test(own) && WT_VALUEISH.test(up.split(own).join(''))))) break;
+            el = el.parentElement;
+        }
+        var tx = wtText(el);
+        return tx && tx.length <= 1500 ? el : null;
+    }
+    function wtEsc(s) { try { return CSS.escape(s); } catch (e) { return String(s).replace(/[^\w-]/g, '\\$&'); } }
+    var WT_ATTRS = ['data-testid', 'data-test-id', 'data-test', 'data-qa', 'data-automation-id', 'data-cy', 'itemprop'];
+    function wtStableId(el) {
+        var id = el.id;
+        if (!id || id.length > 64 || /\d{4,}|^\d|:|^(ember|react|mui|radix|headlessui|rc-|_r_)/i.test(id)) return null;
+        try { return document.querySelectorAll('#' + wtEsc(id)).length === 1 ? '#' + wtEsc(id) : null; } catch (e) { return null; }
+    }
+    function wtAttr(el) {
+        for (var k = 0; k < WT_ATTRS.length; k++) {
+            var v = el.getAttribute(WT_ATTRS[k]);
+            if (v && v.length < 80) return '[' + WT_ATTRS[k] + '="' + v.replace(/["\\]/g, '\\$&') + '"]';
+        }
+        return '';
+    }
+    // The exact path: from the nearest stable id (or body), each step a tag, a test attribute when there is one, and its place.
+    function wtSel(el) {
+        var parts = [], n = el;
+        while (n && n.nodeType === 1 && n !== document.documentElement) {
+            if (n === document.body) { parts.unshift('body'); break; }
+            var id = wtStableId(n);
+            if (id) { parts.unshift(id); break; }
+            var s = n.tagName.toLowerCase(), a = wtAttr(n), p = n.parentElement;
+            if (a) s += a;
+            if (p) {
+                var same = 0, idx = 0;
+                for (var c = p.firstElementChild; c; c = c.nextElementSibling) if (c.tagName === n.tagName) { same++; if (c === n) idx = same; }
+                var unique = false;
+                if (a) { try { unique = p.querySelectorAll(':scope > ' + s).length === 1; } catch (e) { } }
+                if (same > 1 && !unique) s += ':nth-of-type(' + idx + ')';
+            }
+            parts.unshift(s);
+            if (a && parts.length >= 2) { try { if (document.querySelectorAll(parts.join(' > ')).length === 1) break; } catch (e) { } }
+            n = p;
+        }
+        return parts.join(' > ');
+    }
+    // The loose one, for when the page moved things around: the element's own look (stable classes, a test attribute), under the
+    // nearest stable id.
+    function wtAlt(el) {
+        var cls = Array.prototype.filter.call(el.classList || [], function (c) {
+            return c.length < 32 && !/\d{2,}|^(is-|has-|active|selected|hover|focus|css-|sc-|jsx-)/.test(c);
+        }).slice(0, 3);
+        var tag = el.tagName.toLowerCase();
+        var s = tag + cls.map(function (c) { return '.' + wtEsc(c); }).join('') + wtAttr(el);
+        if (s === tag) return '';
+        for (var n = el.parentElement; n && n !== document.body; n = n.parentElement) { var id = wtStableId(n); if (id) return id + ' ' + s; }
+        return s;
+    }
+    function wtAdd(sh, el) {
+        if (!el) return;
+        send('wtadd:' + JSON.stringify({ sel: wtSel(el), alt: wtAlt(el), text: wtText(el).slice(0, 600) }));
+        wtFx(sh, el, { kind: 'add' });
+    }
+    function wtDelta(fn, tn) {
+        if (fn == null || tn == null || fn === 0 || fn === tn) return null;
+        var p = (tn - fn) / Math.abs(fn) * 100, a = Math.abs(p);
+        return { up: p > 0, t: (p > 0 ? '\u2191 ' : '\u2193 ') + (a < 10 ? a.toFixed(1) : a.toFixed(0)) + '%' };
+    }
+    // The ring around the value and the pill beside it (page view). kind: add (now watched), was (what it was before), here.
+    var wtFxRun = 0;
+    function wtFx(sh, el, o) {
+        var box = sh.getElementById('wtfx'); if (!box || !el) return;
+        var run = ++wtFxRun, d = o.kind === 'was' ? wtDelta(o.wn, o.nn) : null;
+        var pill = o.kind === 'add'
+            ? '<span class="i">' + WT_EYE + '</span><span><b>Watching this</b><small>BrAIn checks it every hour and tells you when it changes.</small></span>'
+            : o.kind === 'was'
+                ? '<span class="i">' + WT_EYE + '</span><span><small>Before</small><s>' + esc(o.was) + '</s></span>' + (d ? '<em>' + d.t + '</em>' : '')
+                : '<span class="i">' + WT_EYE + '</span><span><b>This is what BrAIn watches</b><small>No change yet.</small></span>';
+        box.innerHTML = H('<div class="ring"><i class="w1"></i><i class="w2"></i></div><div class="pill">' + pill + '</div>');
+        box.className = (o.kind === 'was' ? (d && d.up ? 'wt-up' : 'wt-dn') : '') + (reducedMotion() ? ' wt-rm' : '');
+        box.style.display = 'block';
+        var ring = box.querySelector('.ring'), pl = box.querySelector('.pill');
+        var place = function () {
+            if (run !== wtFxRun) return;
+            var r = el.getBoundingClientRect(), pad = 6;
+            ring.style.left = (r.left - pad) + 'px'; ring.style.top = (r.top - pad) + 'px';
+            ring.style.width = (r.width + pad * 2) + 'px'; ring.style.height = (r.height + pad * 2) + 'px';
+            var pw = pl.offsetWidth, ph = pl.offsetHeight;
+            var below = r.bottom + pad + 12 + ph < innerHeight - 8;
+            pl.style.left = Math.max(8, Math.min(r.left + r.width / 2 - pw / 2, innerWidth - pw - 8)) + 'px';
+            pl.style.top = Math.max(8, below ? r.bottom + pad + 12 : r.top - pad - 12 - ph) + 'px';
+            pl.classList.toggle('wt-above', !below);
+            requestAnimationFrame(place);
+        };
+        place();
+        requestAnimationFrame(function () { requestAnimationFrame(function () { if (run === wtFxRun) box.classList.add('wt-on'); }); });
+        var life = o.kind === 'add' ? 3000 : 6500;
+        setTimeout(function () { if (run === wtFxRun) box.classList.add('wt-off'); }, life);
+        setTimeout(function () { if (run === wtFxRun) { wtFxRun++; box.style.display = 'none'; box.className = ''; box.innerHTML = H(''); } }, life + 450);
+    }
+    function wtFind(sel, alt) {
+        var el = null;
+        try { el = document.querySelector(sel); } catch (e) { }
+        if ((!el || !wtText(el)) && alt) {
+            try { var all = document.querySelectorAll(alt); for (var i = 0; i < all.length && i < 50; i++) if (wtText(all[i])) { el = all[i]; break; } } catch (e) { }
+        }
+        return el && wtText(el) ? el : null;
+    }
+    // b:122, after "Open page": scroll the value into view and show what it was.
+    function wtPoint(sh, j) {
+        var el = wtFind(String(j.sel || ''), String(j.alt || ''));
+        if (!el) return;
+        try { el.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' }); } catch (e) { el.scrollIntoView(); }
+        setTimeout(function () { wtFx(sh, el, j.was ? { kind: 'was', was: String(j.was), wn: j.wn, nn: j.nn } : { kind: 'here' }); }, 450);
+    }
+
+    // ---- the change card (toolbar view) ----
+    var wtQueue = [], wtCur = null, wtHideT = 0;
+    function onWatchCard(sh, items) {
+        (items || []).forEach(function (it) {
+            if (!it || !it.id) return;
+            wtQueue = wtQueue.filter(function (q) { return q.id !== it.id; });
+            wtQueue.push(it);
+        });
+        if (!wtCur) wtShowNext(sh); else wtPaintMore(sh);
+    }
+    // The new value with its digits on rolling columns: each column starts at the old value's digit in the same place (counted from
+    // the right) and rolls to the new one, the leftmost first.
+    function wtOdo(from, to) {
+        var fd = String(from || '').replace(/[^0-9]/g, ''), nd = to.replace(/[^0-9]/g, '').length, out = '', di = 0, col = '';
+        for (var d = 0; d <= 9; d++) col += '<i>' + d + '</i>';
+        for (var i = 0; i < to.length; i++) {
+            var ch = to.charAt(i);
+            if (ch >= '0' && ch <= '9') {
+                var k = fd.length - nd + di, old = k >= 0 && k < fd.length ? +fd.charAt(k) : 0;
+                out += '<span class="od" style="--o:' + old + ';--n:' + ch + ';--k:' + di + '"><span class="oc">' + col + '</span></span>';
+                di++;
+            } else out += '<span class="og" style="--k:' + di + '">' + esc(ch) + '</span>';
+        }
+        return out;
+    }
+    // Words of a changed text, rising in one after another.
+    function wtWords(t) {
+        var w = String(t || '').split(' '), out = '';
+        for (var i = 0; i < w.length; i++) out += (i < 40 ? '<span class="ow" style="--k:' + i + '">' : '<span>') + esc(w[i]) + '</span> ';
+        return out;
+    }
+    function wtSpark(h) {
+        if (!h || h.length < 2) return '';
+        var W = 300, Ht = 26, mn = Math.min.apply(null, h), mx = Math.max.apply(null, h), sp = mx - mn || 1;
+        var pts = h.map(function (v, i) { return [i / (h.length - 1) * W, Ht - 4 - (v - mn) / sp * (Ht - 8)]; });
+        var d = 'M' + pts.map(function (p) { return p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join(' L');
+        var area = d + ' L' + W + ' ' + Ht + ' L0 ' + Ht + ' Z', last = pts[pts.length - 1];
+        return '<div class="wt-spark"><svg viewBox="0 0 ' + W + ' ' + Ht + '" preserveAspectRatio="none">' +
+            '<path class="a" d="' + area + '"/><path class="l" pathLength="100" d="' + d + '"/></svg>' +
+            '<i class="end" style="left:' + (last[0] / W * 100).toFixed(2) + '%;top:' + (last[1] / Ht * 100).toFixed(2) + '%"></i></div>';
+    }
+    function wtPaintMore(sh) {
+        var b = sh.getElementById('wtcard'), m = b && b.querySelector('.wt-more');
+        if (m) m.textContent = wtQueue.length ? '+' + wtQueue.length + ' more \u203a' : '';
+    }
+    function wtArm(sh, ms) {
+        var b = sh.getElementById('wtcard'), lf = b && b.querySelector('.wt-life');
+        clearTimeout(wtHideT);
+        if (lf) { lf.classList.remove('run'); void lf.offsetWidth; lf.style.setProperty('--life', ms + 'ms'); lf.classList.add('run'); }
+        wtHideT = setTimeout(function () { wtClose(sh, false); }, ms);
+    }
+    function wtShowNext(sh) {
+        var b = sh.getElementById('wtcard'); if (!b) return;
+        var it = wtQueue.shift();
+        if (!it) { wtCur = null; return; }
+        wtCur = it;
+        var from = String(it.from || ''), to = String(it.to || '');
+        var dl = wtDelta(it.fn, it.tn), numeric = it.tn != null && to.length <= 24 && /\d/.test(to);
+        var ic = it.icon ? '<img src="' + esc(it.icon) + '" alt="">' : '<b>' + esc(String(it.site || '?').charAt(0).toUpperCase()) + '</b>';
+        b.innerHTML = H(
+            '<i class="wt-glow"></i>' +
+            '<div class="wt-top"><span class="wt-ic">' + ic + '</span><span class="wt-site">' + esc(it.site || '') + '</span>' +
+            '<span class="wt-tag"><i></i>Changed</span><button class="x" title="Later">\u00d7</button></div>' +
+            (it.title ? '<div class="wt-title">' + esc(it.title) + '</div>' : '') +
+            '<div class="wt-vals">' +
+            '<span class="wt-from"><span>' + esc(from.length > 60 ? from.slice(0, 59) + '\u2026' : from || '\u2014') + '</span><i class="strike"></i></span>' +
+            '<span class="wt-to"><span class="wt-sr">' + esc(to.length > 240 ? to.slice(0, 239) + '\u2026' : to) + '</span><span aria-hidden="true" class="wt-anim">' +
+            (numeric ? wtOdo(from, to) : wtWords(to.length > 240 ? to.slice(0, 239) + '\u2026' : to)) + '</span></span>' +
+            (dl ? '<span class="wt-delta">' + dl.t + '</span>' : '') +
+            '</div>' +
+            wtSpark(it.hist) +
+            '<div class="wt-btns"><span class="wt-more"></span><button class="st later">Later</button><button class="ok open">Open page</button></div>' +
+            '<i class="wt-life"></i>');
+        b.className = (dl ? (dl.up ? 'wt-up' : 'wt-dn') : 'wt-tx') + (numeric ? ' wt-num' : ' wt-txt') + (reducedMotion() ? ' wt-rm' : '');
+        b.style.display = 'flex';
+        var img = b.querySelector('.wt-ic img');
+        if (img) img.onerror = function () { img.replaceWith(document.createTextNode(String(it.site || '?').charAt(0).toUpperCase())); };
+        var on = function (sel, fn) {
+            var el = b.querySelector(sel); if (!el) return;
+            el.addEventListener('mousedown', function (e) { e.preventDefault(); e.stopPropagation(); });
+            el.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); fn(); });
+        };
+        on('.x', function () { wtClose(sh, false); });
+        on('.later', function () { wtClose(sh, false); });
+        on('.open', function () { send('wtopen:' + it.id); wtClose(sh, true); });
+        on('.wt-more', function () { send('newtab:about:watches'); wtQueue = []; wtClose(sh, true); });
+        b.onmouseenter = function () { clearTimeout(wtHideT); b.classList.add('wt-hold'); };
+        b.onmouseleave = function () { b.classList.remove('wt-hold'); wtArm(sh, 6000); };
+        wtPaintMore(sh);
+        if (reducedMotion()) b.classList.add('wt-s1', 'wt-s2', 'wt-s3');
+        else {
+            // 1: the card drops in and a light runs round its edge · 2: the old value is struck through, the new one rolls in ·
+            // 3: the change in percent pops up and the history line draws itself
+            requestAnimationFrame(function () { requestAnimationFrame(function () { if (wtCur === it) b.classList.add('wt-s1'); }); });
+            setTimeout(function () { if (wtCur === it) b.classList.add('wt-s2'); }, 560);
+            setTimeout(function () { if (wtCur === it) b.classList.add('wt-s3'); }, 1500);
+        }
+        wtArm(sh, 14000);
+    }
+    function wtClose(sh, opened) {
+        var b = sh.getElementById('wtcard'); if (!b || !wtCur) return;
+        clearTimeout(wtHideT);
+        var me = wtCur, done = false, mb = sh.getElementById('mbtn');
+        var fin = function () {
+            if (done) return; done = true;
+            if (wtCur !== me) return;
+            b.style.display = 'none'; b.className = ''; b.innerHTML = H(''); wtCur = null;
+            if (!opened && mb && !reducedMotion()) { mb.classList.remove('wtping'); void mb.offsetWidth; mb.classList.add('wtping'); }
+            if (wtQueue.length) setTimeout(function () { if (!wtCur) wtShowNext(sh); }, 320);
+        };
+        if (reducedMotion() || !b.animate || !mb) { fin(); return; }
+        // fold into the ⋮ button (where Watching is): the change is still there, waiting
+        var r = b.getBoundingClientRect(), m = mb.getBoundingClientRect();
+        var dx = (m.left + m.width / 2) - (r.left + r.width / 2), dy = (m.top + m.height / 2) - (r.top + r.height / 2);
+        var a = b.animate(opened
+            ? [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-6px) scale(.97)' }]
+            : [{ opacity: 1, transform: 'none', filter: 'blur(0px)' }, { opacity: 0, transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.06)', filter: 'blur(3px)' }],
+            { duration: opened ? 220 : 480, easing: opened ? 'ease-out' : 'cubic-bezier(.55,0,.75,.2)', fill: 'forwards' });
+        a.onfinish = fin;
+        setTimeout(fin, 800); // a hidden window never finishes animations
+    }
+    function paintWtDot(sh) {
+        var mb = sh.getElementById('mbtn');
+        if (mb) mb.classList.toggle('wtdot', !!(state.wt && state.wt.u > 0));
+    }
+    function wtBadge() {
+        var w = state.wt || {};
+        return w.u > 0 ? w.u + ' new' : w.n > 0 ? String(w.n) : '';
+    }
+    function wtCss() {
+        return '' +
+            // ---- Watch this: the ring and the pill on the page ----
+            '#wtfx{--wc:255,150,112;position:fixed;inset:0;pointer-events:none;z-index:2147483646;display:none}' +
+            '#wtfx.wt-dn{--wc:110,220,170}#wtfx.wt-up{--wc:255,179,107}' +
+            '#wtfx .ring{position:fixed;border-radius:12px;opacity:0;transform:scale(1.14);' +
+            'box-shadow:0 0 0 2px rgba(var(--wc),1),0 0 0 7px rgba(var(--wc),.16),0 0 36px 6px rgba(var(--wc),.36);' +
+            'transition:opacity .3s ease,transform .6s cubic-bezier(.2,1.45,.35,1)}' +
+            '#wtfx.wt-on .ring{opacity:1;transform:none}' +
+            '#wtfx.wt-off .ring{opacity:0;transform:scale(.97);transition:opacity .35s ease,transform .4s ease}' +
+            '#wtfx .ring i{position:absolute;inset:-2px;border-radius:14px;border:2px solid rgba(var(--wc),.75);opacity:0}' +
+            '#wtfx.wt-on .ring .w1{animation:wtwave 1.3s cubic-bezier(.2,.7,.3,1) .3s}' +
+            '#wtfx.wt-on .ring .w2{animation:wtwave 1.3s cubic-bezier(.2,.7,.3,1) .8s}' +
+            '@keyframes wtwave{0%{opacity:.9;inset:-2px;border-radius:14px}100%{opacity:0;inset:-24px;border-radius:30px}}' +
+            '#wtfx .pill{position:fixed;display:flex;align-items:center;gap:10px;padding:9px 14px 9px 9px;border-radius:15px;max-width:340px;' +
+            'background:rgba(24,21,19,.95);backdrop-filter:blur(16px) saturate(1.4);-webkit-backdrop-filter:blur(16px) saturate(1.4);' +
+            'border:1px solid rgba(var(--wc),.45);box-shadow:0 18px 44px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.06);' +
+            'color:#f3efeb;font:500 12.5px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;text-align:left;' +
+            'opacity:0;transform:translateY(10px) scale(.95);transition:opacity .3s ease .14s,transform .55s cubic-bezier(.2,1.4,.35,1) .14s}' +
+            '#wtfx .pill.wt-above{transform:translateY(-10px) scale(.95)}' +
+            '#wtfx.wt-on .pill{opacity:1;transform:none}' +
+            '#wtfx.wt-off .pill{opacity:0;transform:translateY(4px);transition:opacity .3s,transform .3s}' +
+            '#wtfx .pill .i{width:30px;height:30px;border-radius:10px;display:grid;place-items:center;flex:none;background:rgba(var(--wc),.16);color:rgb(var(--wc))}' +
+            '#wtfx .pill .i svg{width:17px;height:17px;animation:wtblink 3.2s ease-in-out .8s infinite}' +
+            '@keyframes wtblink{0%,40%,48%,100%{transform:scaleY(1)}44%{transform:scaleY(.12)}}' +
+            '#wtfx .pill b{display:block;font-weight:650;color:#fff;font-size:13px}' +
+            '#wtfx .pill small{display:block;color:#b3aca6;font-size:11.5px}' +
+            '#wtfx .pill s{display:block;color:#ddd7d1;font-size:16px;font-weight:650;text-decoration-color:rgba(var(--wc),.95);text-decoration-thickness:2px}' +
+            '#wtfx .pill em{font-style:normal;font-weight:750;padding:4px 9px;border-radius:9px;background:rgba(var(--wc),.16);color:rgb(var(--wc));white-space:nowrap}' +
+            '#wtfx.wt-rm *{transition:none!important;animation:none!important}' +
+            // ---- the change card (toolbar view) ----
+            '#wtcard{--wc:255,150,112;position:fixed;top:50px;right:14px;width:348px;max-width:calc(100vw - 28px);display:none;flex-direction:column;gap:9px;' +
+            'z-index:31;padding:13px 14px 13px;border-radius:17px;overflow:hidden;isolation:isolate;color:#e8e3de;' +
+            'font:12.5px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;background:#1d1a18;' +
+            'box-shadow:0 24px 54px -12px rgba(0,0,0,.75),0 0 0 1px rgba(0,0,0,.35);' +
+            'transform-origin:top right;opacity:0;transform:translateY(-18px) scale(.93);' +
+            'transition:opacity .26s ease,transform .7s cubic-bezier(.17,1.3,.3,1)}' +
+            '#wtcard.wt-dn{--wc:110,220,170}#wtcard.wt-up{--wc:255,179,107}' +
+            '#wtcard.wt-s1{opacity:1;transform:none}' +
+            // a light runs once round the edge: a turning gradient behind an inner fill that leaves 1.5px of it showing
+            '#wtcard::before{content:"";position:absolute;left:50%;top:50%;width:620px;height:620px;margin:-310px 0 0 -310px;z-index:-2;' +
+            'background:conic-gradient(from 0deg,rgba(255,255,255,.1) 0 58%,rgba(var(--wc),1) 72%,rgba(255,255,255,.95) 75%,rgba(var(--wc),1) 78%,rgba(255,255,255,.1) 92%)}' +
+            '#wtcard::after{content:"";position:absolute;inset:1.5px;z-index:-1;border-radius:15.5px;' +
+            'background:radial-gradient(120% 95% at 100% 0%,rgba(var(--wc),.16),transparent 62%),linear-gradient(180deg,#27231f,#1b1816)}' +
+            '#wtcard.wt-s1::before{animation:wtsweep 1.6s cubic-bezier(.45,.05,.25,1) .08s both}' +
+            '@keyframes wtsweep{0%{transform:rotate(-40deg);opacity:.35}30%{opacity:1}100%{transform:rotate(320deg);opacity:.35}}' +
+            '#wtcard .wt-glow{position:absolute;left:-30%;top:-60%;width:90%;height:120%;z-index:0;pointer-events:none;border-radius:50%;' +
+            'background:radial-gradient(closest-side,rgba(var(--wc),.22),transparent);opacity:0;transform:translateX(30%);transition:opacity 1s ease .3s,transform 1.6s cubic-bezier(.2,.8,.2,1) .3s}' +
+            '#wtcard.wt-s1 .wt-glow{opacity:1;transform:none}' +
+            '#wtcard>*:not(.wt-glow):not(.wt-life){position:relative;z-index:1}' +
+            '#wtcard .wt-top{display:flex;align-items:center;gap:8px}' +
+            '#wtcard .wt-ic{width:20px;height:20px;border-radius:6px;overflow:hidden;display:grid;place-items:center;flex:none;background:rgba(255,255,255,.09);color:#fff;font-weight:700;font-size:11px}' +
+            '#wtcard .wt-ic img{width:16px;height:16px;object-fit:contain}' +
+            '#wtcard .wt-site{color:#bdb6af;font-weight:560;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+            '#wtcard .wt-tag{margin-left:auto;display:inline-flex;align-items:center;gap:6px;padding:3px 9px 3px 8px;border-radius:99px;' +
+            'font-size:11px;font-weight:700;color:rgb(var(--wc));background:rgba(var(--wc),.14);flex:none}' +
+            '#wtcard .wt-tag i{width:6px;height:6px;border-radius:50%;background:rgb(var(--wc));animation:wtpulse 1.6s ease-out infinite}' +
+            '@keyframes wtpulse{0%{box-shadow:0 0 0 0 rgba(var(--wc),.6)}100%{box-shadow:0 0 0 8px rgba(var(--wc),0)}}' +
+            '#wtcard .x{border:0;background:transparent;color:#8d867f;cursor:pointer;font:400 18px/1 system-ui,sans-serif;padding:0 3px;border-radius:6px;margin-right:-4px}' +
+            '#wtcard .x:hover{color:#fff;background:rgba(255,255,255,.08)}' +
+            '#wtcard .wt-title{color:#f4f0ec;font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:-3px}' +
+            '#wtcard .wt-vals{display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;min-height:36px}' +
+            '#wtcard .wt-from{position:relative;color:#a59e97;font-size:15px;font-weight:600;transform-origin:left center;' +
+            'transition:opacity .5s ease .32s,transform .7s cubic-bezier(.3,.7,.2,1) .32s;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+            '#wtcard .wt-from .strike{position:absolute;left:-2px;right:-2px;top:52%;height:2px;border-radius:2px;background:rgba(var(--wc),.95);' +
+            'transform:scaleX(0);transform-origin:left;transition:transform .45s cubic-bezier(.65,0,.25,1)}' +
+            '#wtcard.wt-s2 .wt-from .strike{transform:scaleX(1)}' +
+            '#wtcard.wt-s2 .wt-from{opacity:.55;transform:scale(.9)}' +
+            '#wtcard.wt-txt .wt-from{font-size:13px}' +
+            '#wtcard .wt-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}' +
+            '#wtcard .wt-anim{display:inline-flex;align-items:baseline}#wtcard.wt-txt .wt-anim{display:inline}' +
+            '#wtcard .wt-to{color:#fff;font-weight:760;letter-spacing:-.02em;line-height:1.2;font-size:27px;display:inline-flex;align-items:baseline;' +
+            'font-variant-numeric:tabular-nums;opacity:0;transition:opacity .25s ease}' +
+            '#wtcard.wt-s2 .wt-to{opacity:1}' +
+            '#wtcard.wt-s3 .wt-to{animation:wtflash 1.4s ease-out}' +
+            '@keyframes wtflash{0%{color:rgb(var(--wc));text-shadow:0 0 18px rgba(var(--wc),.6)}100%{color:#fff;text-shadow:0 0 0 rgba(var(--wc),0)}}' +
+            '#wtcard.wt-txt .wt-to{display:block;flex-basis:100%;font-size:15px;font-weight:650;line-height:1.4;letter-spacing:0;max-height:64px;overflow:hidden}' +
+            '#wtcard .od{display:inline-block;height:1.2em;overflow:hidden;vertical-align:bottom}' +
+            '#wtcard .oc{display:block;transform:translateY(calc(var(--o) * -1.2em));' +
+            'transition:transform 1.15s cubic-bezier(.16,1,.3,1) calc(var(--k) * 75ms)}' +
+            '#wtcard .oc i{display:block;height:1.2em;font-style:normal;text-align:center}' +
+            '#wtcard.wt-s2 .oc{transform:translateY(calc(var(--n) * -1.2em))}' +
+            '#wtcard .og{display:inline-block;opacity:0;transform:translateY(.35em);' +
+            'transition:opacity .4s ease calc(var(--k) * 75ms),transform .7s cubic-bezier(.2,1.3,.3,1) calc(var(--k) * 75ms)}' +
+            '#wtcard.wt-s2 .og{opacity:1;transform:none}' +
+            '#wtcard .ow{display:inline-block;opacity:0;transform:translateY(.5em);filter:blur(3px);' +
+            'transition:opacity .45s ease calc(var(--k) * 45ms),transform .6s cubic-bezier(.2,1.2,.3,1) calc(var(--k) * 45ms),filter .45s ease calc(var(--k) * 45ms)}' +
+            '#wtcard.wt-s2 .ow{opacity:1;transform:none;filter:blur(0)}' +
+            '#wtcard .wt-delta{padding:4px 9px;border-radius:9px;font-weight:760;font-size:12px;color:rgb(var(--wc));' +
+            'background:rgba(var(--wc),.15);border:1px solid rgba(var(--wc),.32);opacity:0;transform:scale(.55) rotate(-6deg)}' +
+            '#wtcard.wt-s3 .wt-delta{opacity:1;transform:none;transition:opacity .25s ease,transform .6s cubic-bezier(.2,1.7,.3,1)}' +
+            '#wtcard .wt-spark{position:relative;height:28px;margin:-2px 0 0}' +
+            '#wtcard .wt-spark svg{display:block;width:100%;height:100%;overflow:visible}' +
+            '#wtcard .wt-spark .l{fill:none;stroke:rgb(var(--wc));stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;' +
+            'stroke-dasharray:140;stroke-dashoffset:140;transition:stroke-dashoffset 1.2s cubic-bezier(.5,0,.2,1)}' +
+            '#wtcard .wt-spark .a{fill:rgba(var(--wc),.13);opacity:0;transition:opacity .9s ease .5s}' +
+            '#wtcard .wt-spark .end{position:absolute;width:7px;height:7px;margin:-3.5px 0 0 -3.5px;border-radius:50%;background:rgb(var(--wc));' +
+            'opacity:0;transform:scale(.2);transition:opacity .2s ease 1.05s,transform .5s cubic-bezier(.2,1.8,.3,1) 1.05s}' +
+            '#wtcard.wt-s3 .wt-spark .l{stroke-dashoffset:0}#wtcard.wt-s3 .wt-spark .a{opacity:1}' +
+            '#wtcard.wt-s3 .wt-spark .end{opacity:1;transform:none;animation:wtpulse 1.6s ease-out 1.6s infinite}' +
+            '#wtcard .wt-btns{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:1px}' +
+            '#wtcard .wt-more{margin-right:auto;color:#a39c96;font-size:11.5px;cursor:pointer}#wtcard .wt-more:hover{color:#fff}' +
+            '#wtcard button.st,#wtcard button.ok{border:0;cursor:pointer;border-radius:10px;padding:7px 13px;font:650 12px system-ui,sans-serif;' +
+            'transition:background .15s,transform .12s,filter .15s}' +
+            '#wtcard button.st{background:rgba(255,255,255,.07);color:#e1ddd9}#wtcard button.st:hover{background:rgba(255,255,255,.13)}' +
+            '#wtcard button.ok{background:rgb(var(--wc));color:#15110e;box-shadow:0 6px 18px -6px rgba(var(--wc),.8)}#wtcard button.ok:hover{filter:brightness(1.08)}' +
+            '#wtcard button:active{transform:scale(.96)}' +
+            '#wtcard .wt-life{position:absolute;left:14px;right:14px;bottom:0;height:2px;border-radius:2px;background:rgba(var(--wc),.5);transform-origin:left;transform:scaleX(0)}' +
+            '#wtcard .wt-life.run{animation:wtlife var(--life,14s) linear forwards}' +
+            '#wtcard.wt-hold .wt-life{animation-play-state:paused}' +
+            '@keyframes wtlife{from{transform:scaleX(1)}to{transform:scaleX(0)}}' +
+            '#wtcard.wt-rm,#wtcard.wt-rm *,#wtcard.wt-rm::before{transition:none!important;animation:none!important}' +
+            // the ⋮ button: a dot while changes wait, a ring when a card folds into it
+            '#mbtn.wtdot::after{content:"";position:absolute;top:5px;right:4px;width:7px;height:7px;border-radius:50%;background:#6edcaa;' +
+            'box-shadow:0 0 0 2px #1a1715;animation:wtdotin .5s cubic-bezier(.2,1.8,.3,1)}' +
+            '@keyframes wtdotin{from{transform:scale(0)}to{transform:none}}' +
+            '#mbtn.wtping::before{content:"";position:absolute;inset:1px;border-radius:10px;border:2px solid #6edcaa;pointer-events:none;' +
+            'animation:wtping .9s cubic-bezier(.2,.7,.3,1) forwards}' +
+            '@keyframes wtping{0%{opacity:.95;transform:scale(.6)}100%{opacity:0;transform:scale(1.6)}}';
+    }
 
     // ---------------- images: copy / save ----------------
     // The picture under the pointer — also when something transparent lies on top of it (galleries do that) —
@@ -2599,6 +2989,7 @@
             ]],
             ['Library', [
                 ['history', 'History', 'Ctrl+H'],
+                ['watches', 'Watching', wtBadge()],
                 ['dlp', 'Downloads', 'Ctrl+J'],
                 ['pw', 'Passwords', 'Ctrl+Shift+O'],
             ]],
@@ -2952,6 +3343,7 @@
         if (c === 'closeothers') { var atCO = activeTab(); if (atCO) send('closeothers:' + atCO.id); return; }
         if (c === 'tbcustom') { showTbc(sh); return; }
         if (c === 'history') { send('navigate:about:history'); return; }
+        if (c === 'watches') { send('navigate:about:watches'); return; }
         if (c === 'pw') { send('navigate:about:passwords'); return; }
         if (c === 'profnew' || c === 'profmgr') { send('navigate:about:profiles'); return; }
         if (c.indexOf('profopen:') === 0) { if (!state.pf || c.slice(9) !== state.pf.i) send(c); return; }
@@ -3020,6 +3412,7 @@
             ['agcancel', 'Cancel AI agent (stop and discard)', 'cancel stop kill abort ai agent task reject', ''],
             ['ollama', 'Ollama agent', 'ollama local llm ai agent chat model', ''],
             ['history', 'Open history', 'browsing history visited', IS_MAC ? '\u2318H' : 'Ctrl+H'],
+            ['watches', 'Watching', 'watch watching changes changed price drop restock monitor track alert notify page', ''],
             ['import', 'Import browser data', 'bookmarks passwords chrome safari edge firefox', ''],
             ['pw', 'Passwords', 'saved logins credentials vault autofill signin', IS_MAC ? '\u21e7\u2318O' : 'Ctrl+Shift+O'],
             ['flows', 'Flows & activity', 'flows macros automation agent mcp tool calls log history record replay', IS_MAC ? '\u21e7\u2318F' : 'Ctrl+Shift+F'],
@@ -5271,6 +5664,7 @@
         state.gl = !!b.gl;
         state.pip = b.pip | 0;
         state.api = b.api || null;
+        state.wt = b.wt || null;
         takeProfile(b);
         paintGhostTip();
         if (b.se) state.se = b.se;
@@ -6143,13 +6537,13 @@
         css.id = 'splitcss';
         if (ROLE === 'bar') {
             // page-level features belong to the page view
-            css.textContent = '#ntp,#dt,#dthl,#dttip,#dtpin,#fbar,#status,#pweye,#pwfill,#pwsave,#recpill,#reccard,#pmenu,#rwbar,#rwview,#rwmenu,#rwres,#rwmsg{display:none!important}' +
+            css.textContent = '#ntp,#dt,#dthl,#dttip,#dtpin,#fbar,#status,#pweye,#pwfill,#pwsave,#recpill,#reccard,#pmenu,#rwbar,#rwview,#rwmenu,#rwres,#rwmsg,#wtfx{display:none!important}' +
                 // the page is a different view now: there is nothing behind us to blur
                 '*{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}';
         } else {
             host.style.setProperty('height', '0', 'important');
             host.style.setProperty('pointer-events', 'none', 'important');
-            css.textContent = '.bar,#drops,#tmenu,#menu,#smenu,#usmenu,#qcmenu,#gpop,#fcdlg,#dlp,#pal,#ttip,#agline,#prog,#askcard,#hocard,#updcard{display:none!important}' +
+            css.textContent = '.bar,#drops,#tmenu,#menu,#smenu,#usmenu,#qcmenu,#gpop,#fcdlg,#dlp,#pal,#ttip,#agline,#prog,#askcard,#hocard,#updcard,#wtcard{display:none!important}' +
                 '#ntp{top:0!important}#fbar{top:6px!important}#pwsave,#askcard,#hocard{top:4px!important}#recpill,#reccard{top:8px!important}*{pointer-events:auto}';
         }
         sh.appendChild(css);
@@ -6157,11 +6551,11 @@
 
         var last = '';
         var raf = 0, lowTimer = 0;
-        var ids = ['drops', 'tmenu', 'menu', 'smenu', 'usmenu', 'qcmenu', 'gpop', 'fcdlg', 'dlp', 'pal', 'ttip', 'askcard', 'hocard', 'updcard'];
+        var ids = ['drops', 'tmenu', 'menu', 'smenu', 'usmenu', 'qcmenu', 'gpop', 'fcdlg', 'dlp', 'pal', 'ttip', 'askcard', 'hocard', 'updcard', 'wtcard'];
         var check = function () {
             raf = 0;
             var s = sh0(); if (!s) return;
-            var full = false, drops = false, tip = false, ask = false, tallAsk = false;
+            var full = false, drops = false, tip = false, ask = false, tallAsk = false, wt = false;
             for (var i = 0; i < ids.length; i++) {
                 var el = s.getElementById(ids[i]);
                 if (!el) continue;
@@ -6171,6 +6565,7 @@
                 // or more. Closed ones are display:none / visibility:hidden.
                 if (cs.display === 'none' || cs.visibility === 'hidden') continue;
                 if (ids[i] === 'ttip') { if (el.classList.contains('on')) tip = true; continue; }
+                if (ids[i] === 'wtcard') { wt = true; continue; } // the change card: taller than an ask card, shorter than a menu
                 if (ids[i] === 'askcard' || ids[i] === 'hocard' || ids[i] === 'updcard') {
                     var ra = el.getBoundingClientRect();
                     if (ra.width > 0 && ra.height > 0) { ask = true; if (ids[i] === 'askcard' && el.querySelector('.fl')) tallAsk = true; } // the upload question lists folders: taller than a plain card
@@ -6184,7 +6579,7 @@
             if (window.__brainWelcomeOpen) full = true; // welcome.js overlay covers the whole window
             // Fixed sizes per kind: resizing a WKWebView on every keystroke
             // while the suggestion list changes height is what made typing laggy.
-            var want = full ? 'full' : (drops || tallAsk) ? '440' : ask ? '240' : tip ? '120' : 'bar';
+            var want = full ? 'full' : (drops || tallAsk) ? '440' : wt ? '310' : ask ? '240' : tip ? '120' : 'bar';
             if (want === last) { if (lowTimer) { clearTimeout(lowTimer); lowTimer = 0; } return; }
             if (want === 'bar' && last !== '') {
                 // collapse a beat late so open/close flicker never ping-pongs the view size,
@@ -7617,7 +8012,7 @@
             '.pcap{position:fixed;top:var(--pgt,46px);width:12px;height:12px;z-index:6;pointer-events:none}' +
             '.pcap.l{left:0;background:radial-gradient(circle at 100% 100%,transparent 11.4px,#161412 12.4px)}' +
             '.pcap.r{right:0;background:radial-gradient(circle at 0 100%,transparent 11.4px,#161412 12.4px)}' +
-            '</style>' +
+            '</style><style>' + wtCss() + '</style>' +
             barHtml() +
             '<div id="status"></div><div id="ttip"></div>' +
             '<div id="tmenu"></div>' +
@@ -7636,6 +8031,7 @@
             '<div id="askcard"></div>' +
             '<div id="hocard"></div>' +
             '<div id="updcard"></div>' +
+            '<div id="wtcard"></div><div id="wtfx"></div>' +
             '<div id="recpill"></div><div id="reccard"></div>' +
             '<div id="menu"></div>' +
             '<div id="smenu"></div>' +
@@ -8417,6 +8813,7 @@
                         state.gl = !!j.gl;
                         state.pip = j.pip | 0;
                         state.api = j.api || null;
+                        state.wt = j.wt || null;
                         takeProfile(j);
                         paintGhostTip();
                         exposeState();
@@ -8474,6 +8871,10 @@
                         renderCookies(sh);
                     } else if (j && j.b === 15 && dtOpen) {
                         renderSessions(sh, j);
+                    } else if (j && j.b === 120) {
+                        if (ROLE === 'bar') onWatchCard(sh, j.items);
+                    } else if (j && j.b === 122) {
+                        if (ROLE === 'page') wtPoint(sh, j);
                     } else if (j && j.b === 110) {
                         onMem(sh, j.mb);
                     } else if (j && j.b === 48) {

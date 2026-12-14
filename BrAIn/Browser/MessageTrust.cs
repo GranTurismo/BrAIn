@@ -28,6 +28,7 @@ internal static class MessageTrust
         "importgo", "importscan",
         "aiget", "aiadd", "aiset",
         "profget", "profadd", "profset", "profdel",
+        "wtget", "wtset", "wtdel", "wtnow",
         "keyset", "keyreset",
         "olclear", "olget", "olsend", "olset", "olstop",
         "pwdel", "pwget", "pwreveal", "pwcopy",
@@ -42,7 +43,7 @@ internal static class MessageTrust
     // the downloads list and opening a downloaded file).
     private static readonly HashSet<string> BarOrInternal = new(StringComparer.Ordinal)
     {
-        "histq", "profopen", "se", "tbset", "agtoggle", "usmute", "dllist", "dlopen", "dlreveal", "dlcancel", "dlclear",
+        "histq", "profopen", "se", "tbset", "agtoggle", "usmute", "dllist", "dlopen", "dlreveal", "dlcancel", "dlclear", "wtseen", "wtopen",
     };
 
     /// <summary>Each internal-only command belongs to the BrAIn page that uses it: the passwords page's commands are refused from the
@@ -59,6 +60,7 @@ internal static class MessageTrust
         ("ol", new[] { "about:ollama" }),
         ("api", new[] { "about:apis" }),
         ("us", new[] { "about:personality" }),
+        ("wt", new[] { "about:watches" }),
     };
 
     /// <summary>Commands that only a person may trigger, never a page on its own: they are accepted only while there has just been real
@@ -69,7 +71,7 @@ internal static class MessageTrust
     /// agent's clicks are synthetic, so an agent can use BrAIn's pages but can't approve its own work.</summary>
     private static readonly HashSet<string> PersonOnlyFromPage = new(StringComparer.Ordinal)
     {
-        "clipread", "pwidentpick", "pastego", "rwcfg", "rwtoggle", "rwclear", "recstart", "rwlist", "rwget", "rwsearch",
+        "clipread", "pwidentpick", "pastego", "rwcfg", "rwtoggle", "rwclear", "recstart", "rwlist", "rwget", "rwsearch", "wtadd",
     };
     private static readonly HashSet<string> PersonOnlyFromInternal = new(StringComparer.Ordinal)
     {
@@ -103,7 +105,7 @@ internal static class MessageTrust
 
     private static readonly HashSet<string> InternalUrls = new(StringComparer.Ordinal)
     {
-        "about:newtab", "about:help", "about:shortcuts", "about:history", "about:import", "about:passwords", "about:flows", "about:personality", "about:roadmap", "about:ollama", "about:apis", "about:profiles",
+        "about:newtab", "about:help", "about:shortcuts", "about:history", "about:import", "about:passwords", "about:flows", "about:personality", "about:roadmap", "about:ollama", "about:apis", "about:profiles", "about:watches",
     };
 
     public static bool IsInternalUrl(string? url)

@@ -27,7 +27,7 @@
 <meta name="twitter:image:alt" content="BrAIn — a desktop browser with a built-in AI agent, Rewind page time-travel and a human kill switch.">
 <link rel="icon" type="image/png" href="assets/favicon.png?v=2">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=2">
-<link rel="stylesheet" href="assets/style.css?v=8">
+<link rel="stylesheet" href="assets/style.css?v=9">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -39,7 +39,7 @@
   "url": "https://brain.gtgroup.dev/",
   "downloadUrl": "https://github.com/GranTurismo/BrAIn/releases/latest",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-  "featureList": "Embedded MCP server, 70 MCP tools including bookmarks, history and downloads, one-click setup for Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot and Devin, profiles with separate sign-ins and passwords, built-in Ollama agent, Rewind page time-travel, per-tab live views, agent pause/cancel kill switch, prompt-injection defences, site scripts, Site APIs, in-window DevTools, password vault with strong-password suggestions, remappable shortcuts, Chrome import",
+  "featureList": "Embedded MCP server, 71 MCP tools including bookmarks, history and downloads, Watch this (page change alerts), one-click setup for Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot and Devin, profiles with separate sign-ins and passwords, built-in Ollama agent, Rewind page time-travel, per-tab live views, agent pause/cancel kill switch, prompt-injection defences, site scripts, Site APIs, in-window DevTools, password vault with strong-password suggestions, remappable shortcuts, Chrome import",
   "screenshot": "https://brain.gtgroup.dev/assets/og.png?v=2",
   "sameAs": "https://github.com/GranTurismo/BrAIn"
 }
@@ -79,6 +79,7 @@
     <a href="#connect">Connect</a>
     <a href="#terminal">Terminal</a>
     <a href="#faq">FAQ</a>
+    <a href="changelog.html">Changelog</a>
     <a href="https://github.com/GranTurismo/BrAIn" rel="noopener">GitHub</a>
   </div>
   <button class="burger" id="burger" aria-label="Menu" aria-expanded="false">
@@ -91,7 +92,7 @@
 <header class="hero" id="top">
   <div class="wrap cols">
     <div>
-      <span class="chip live rv"><i></i><span><span data-version>latest</span> · macOS, Windows &amp; Linux</span></span>
+      <a class="chip live rv" href="changelog.html"><i></i><span><span data-version>latest</span> · macOS, Windows &amp; Linux</span><span class="wn">What's new ›</span></a>
       <h1 class="rv" style="--d:.05s">The browser your AI can actually <span class="grad rot" id="rot">use</span><span class="rot"><span class="cursor"></span></span></h1>
       <p class="lead rv" style="--d:.12s">BrAIn is a real desktop browser with an <b style="color:var(--ink)">MCP server built into the same process</b>. Your agent sees the real DOM, acts on the real page — and you can rewind it, pause it and audit every step.</p>
       <p class="triplet rv" style="--d:.16s">Every page <a href="#features">inspectable</a><span>·</span>every action <a href="#agent">verifiable</a><span>·</span>every moment <a href="#rewind">rewindable</a></p>
@@ -103,7 +104,7 @@
         <a class="btn" href="#rewind">See Rewind in action</a>
       </div>
       <div class="meta rv" style="--d:.28s">
-        <span class="chip"><i></i>70 MCP tools</span>
+        <span class="chip"><i></i>71 MCP tools</span>
         <span class="chip"><i></i>WebKit · WebView2 · WebKitGTK</span>
         <span class="chip"><i></i>No telemetry</span>
         <span class="chip"><i></i>Source on GitHub</span>
@@ -270,6 +271,27 @@
         <h3>Site APIs</h3>
         <p>BrAIn learns the requests a site makes behind the scenes and turns them into tools your agent calls directly — as you, no clicking. Nothing runs until you approve it.</p>
         <div class="mini"><div class="pill-row"><span class="pill">learn</span><span class="pill">review</span><span class="pill">api_*</span></div></div>
+      </div>
+      <div class="card b-full b-w spot rv" style="--d:.06s">
+        <div class="wgrid">
+          <div>
+            <div class="icon"><svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg></div>
+            <h3>Watch this — know the moment a page changes</h3>
+            <p>Right-click a price, a stock label, a score or a status and pick <b style="color:var(--ink)">Watch this for changes</b>. BrAIn checks it in the background, signed in as you, without opening a tab or touching your history. When it changes, a card drops in: the old value struck through, the new one rolling in, how much it moved and a chart of every reading. <b style="color:var(--ink)">Open page</b> points right at it.</p>
+            <div class="mini"><div class="pill-row"><span class="pill">right-click → Watch this</span><span class="pill">about:watches</span><span class="pill">browser_watch</span><span class="pill">macOS · Linux</span></div></div>
+          </div>
+          <div class="wdemo" aria-hidden="true">
+            <div class="wbar"><i></i><i></i><i></i><b></b></div>
+            <div class="wcard">
+              <div class="wt"><s>S</s>shop.example<em>● Changed</em></div>
+              <h5>Noise-cancelling headphones</h5>
+              <div class="wv"><span class="wold">$129.00</span><span class="wnew">$<span class="od" style="--o:1;--n:1;--k:0"><span class="oc"><i>0</i><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i><i>8</i><i>9</i></span></span><span class="od" style="--o:2;--n:0;--k:1"><span class="oc"><i>0</i><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i><i>8</i><i>9</i></span></span><span class="od" style="--o:9;--n:4;--k:2"><span class="oc"><i>0</i><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i><i>8</i><i>9</i></span></span>.<span class="od" style="--o:0;--n:5;--k:3"><span class="oc"><i>0</i><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i><i>8</i><i>9</i></span></span><span class="od" style="--o:0;--n:0;--k:4"><span class="oc"><i>0</i><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i><i>8</i><i>9</i></span></span></span><span class="wd">↓ 19%</span></div>
+              <svg viewBox="0 0 300 30" preserveAspectRatio="none"><path class="a" d="M0 9 L60 11 L120 8 L180 10 L240 12 L300 25 L300 30 L0 30 Z"/><path class="l" pathLength="100" vector-effect="non-scaling-stroke" d="M0 9 L60 11 L120 8 L180 10 L240 12 L300 25"/></svg>
+              <div class="wb"><span>Later</span><span>Open page</span></div>
+              <i class="wlife"></i>
+            </div>
+          </div>
+        </div>
       </div>
       <div class="card b-full spot rv" style="--d:.08s">
         <div class="icon"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.8 6.8 19.6l1-5.8L3.5 9.7l5.9-.9z"/></svg></div>
@@ -536,7 +558,7 @@
       <div><a class="logo" href="#top"><img src="assets/logo.png" alt="" width="30" height="30"><span>BrAIn</span></a><p style="margin:14px 0 0;max-width:340px">The browser that remembers — and the first one your AI can actually use.</p></div>
       <div style="display:flex;gap:48px;flex-wrap:wrap">
         <div><b style="color:var(--ink)">Product</b><br><a href="#features">Features</a><br><a href="#rewind">Rewind</a><br><a href="#speed">Benchmarks</a><br><a href="#download">Download</a></div>
-        <div><b style="color:var(--ink)">Project</b><br><a href="https://github.com/GranTurismo/BrAIn" rel="noopener">GitHub</a><br><a href="https://github.com/GranTurismo/BrAIn/blob/main/CHANGELOG.md" rel="noopener">Changelog</a><br><a href="https://github.com/GranTurismo/BrAIn/issues" rel="noopener">Report an issue</a><br><a href="https://github.com/GranTurismo/BrAIn/releases" rel="noopener">Releases</a></div>
+        <div><b style="color:var(--ink)">Project</b><br><a href="https://github.com/GranTurismo/BrAIn" rel="noopener">GitHub</a><br><a href="changelog.html">Changelog</a><br><a href="https://github.com/GranTurismo/BrAIn/issues" rel="noopener">Report an issue</a><br><a href="https://github.com/GranTurismo/BrAIn/releases" rel="noopener">Releases</a></div>
       </div>
     </div>
     <div class="big" aria-hidden="true">BrAIn</div>

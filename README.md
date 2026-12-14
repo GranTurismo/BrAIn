@@ -102,7 +102,8 @@ install `xvfb` as well, then use it through [the `brain` command](#the-brain-com
 - **The browser around it**: toolbar and tab strip, command palette, per-tab live views (switching tabs keeps
   scroll, form input and JS state), private tabs and Ghost mode, bookmarks and history, the downloads shelf,
   pop-up windows, permission and HTTP-auth prompts, element fullscreen (video players), the picture menu
-  (copy / save image), printing (GTK print dialog) and web notifications (libnotify).
+  (copy / save image), printing (GTK print dialog), web notifications (libnotify) and Watch this (page checks run
+  in an offscreen WebKitGTK view).
 - **Password vault**: encrypted at rest. The key lives in the desktop keyring (libsecret: GNOME Keyring,
   KWallet, …) when one is running, otherwise in a key file only you can read. Revealing or filling a saved
   password asks for your account password first (checked through PAM, the way `sudo` does it; there is no
@@ -319,6 +320,7 @@ an agent and yourself instead, start it once with `brain start --headless` and g
 | Emulation | `browser_emulate` (user agent, light/dark, offline, geolocation; Windows full, macOS and Linux user agent + colour scheme) |
 | Page history | `browser_rewind` (list / read / search the tab's past states — opt-in, see Rewind below) |
 | Site APIs | `browser_api_list`, `browser_api_learn` (on / off / status), `browser_api_run`, and one `api_<site>_<name>` tool per endpoint the user approved (see "Site APIs" below) |
+| Watching | `browser_watch` (add / list / check / remove — watch part of a page for changes; see Watch this below) |
 | Site scripts | `userscript_create`, `userscript_install_template`, `userscript_run`, `userscript_errors`, `userscript_get`, `userscript_list`, `userscript_templates`, `userscript_update`, `userscript_delete` (see Site scripts below) |
 
 Element selectors accept: snapshot refs (`e5`), CSS (`css:#id` or bare
@@ -411,6 +413,25 @@ in a window of its own, and several can be open at once.
   `BrAIn --profile Work mcp`.
 - **Updates:** the window that installs an update closes the other profiles' windows first (they keep their tabs) and
   opens them all again afterwards.
+
+## Watch this — know the moment a page changes
+
+Right-click a price, a stock label, a score or a status on any page and pick **Watch this for changes**. A ring
+around the value says BrAIn is watching it. When it changes, a card drops in under the toolbar: the old value is
+struck through, the new one rolls in, with how much it went up or down and a small chart of every reading.
+**Open page** takes you there and rings the value with what it was before.
+
+- **Checks happen in the background**, signed in as you, in a hidden page that never becomes a tab, never shows up in
+  history, can't open windows or download anything, and stays muted. One check at a time, every 5 minutes to once a
+  day (every hour unless you change it).
+- **`about:watches`** (⋮ → Library → Watching) lists everything watched with its last value, what it was before and a
+  chart of its readings. Check now, open, pause, change how often, or stop watching from there.
+- **When BrAIn is in the background**, the Dock icon bounces once (Linux: the window asks for attention) and the card
+  waits until you come back.
+- **AI agents** can watch pages too with `browser_watch`; those show *added by AI* on `about:watches`. A page's own
+  script and an agent's synthetic clicks can't add a watch from the menu: that needs your own click.
+- If the value disappears twice in a row, or the page now sends you to another site (signed out?), the card on
+  `about:watches` says so. Private tabs and Ghost mode can't watch pages. macOS and Linux; not on Windows yet.
 
 ## Rewind — time travel for pages
 

@@ -169,7 +169,7 @@ public sealed class ActivityLog
         "browser_navigate", "browser_back", "browser_forward", "browser_tabs", "browser_new_tab", "browser_switch_tab",
         "browser_close_tab", "browser_window_resize", "browser_window_state", "browser_activity", "browser_list_flows",
         "browser_ask_human", "browser_bookmark", "browser_history", "browser_downloads", "browser_ghost",
-        "userscript_list", "userscript_templates", "userscript_get", "userscript_errors", "browser_api_list",
+        "userscript_list", "userscript_templates", "userscript_get", "userscript_errors", "browser_api_list", "browser_watch",
     };
 
     internal static bool IsPasswordPage(string? url)

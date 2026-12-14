@@ -419,6 +419,7 @@ public sealed partial class BrowserController : IAsyncDisposable
         if (!_webviewStable) Directory.CreateDirectory(_userDataDir);
         _pw = new PasswordStore(_storeDir);
         SitePermissions.Init(_storeDir);
+        InitWatches();
         Profiles.MarkRunning();
         AiConnect.Init(Profiles.Root); // which AI apps the user switched off: the app's choice, not a profile's
         Activity = new BrAIn.Mcp.ActivityLog(_storeDir);
@@ -1876,7 +1877,7 @@ public sealed partial class BrowserController : IAsyncDisposable
         // so an agent can drive a background tab without stealing the screen.
         if (!PerTab && Tabs.Active?.Id != tab.Id) Tabs.Activate(tab.Id);
         url = NormalizeUrl(url);
-        if (url is "about:newtab" or "about:help" or "about:shortcuts" or "about:history" or "about:import" or "about:passwords" or "about:flows" or "about:personality" or "about:roadmap" or "about:ollama" or "about:apis" or "about:profiles")
+        if (url is "about:newtab" or "about:help" or "about:shortcuts" or "about:history" or "about:import" or "about:passwords" or "about:flows" or "about:personality" or "about:roadmap" or "about:ollama" or "about:apis" or "about:profiles" or "about:watches")
             return await LoadInternalPageAsync(tab, url);
         if (PerTab) return await NavigatePerTabAsync(tab, url, ct);
         // materialize:false — a virtual new tab navigating away must not
@@ -1941,6 +1942,7 @@ public sealed partial class BrowserController : IAsyncDisposable
             "about:roadmap" => (Assets.RoadmapHtml, "Planned features"),
             "about:ollama" => (BuildOllamaHtml(), "Ollama"),
             "about:profiles" => (BuildProfilesHtml(), "Profiles"),
+            "about:watches" => (BuildWatchesHtml(), "Watching"),
             _ => (Assets.NewTabHtml, "New Tab"),
         };
         tab.LastTitle = title;
@@ -1974,6 +1976,7 @@ public sealed partial class BrowserController : IAsyncDisposable
             "about:roadmap" => (Assets.RoadmapHtml, "Planned features"),
             "about:ollama" => (BuildOllamaHtml(), "Ollama"),
             "about:profiles" => (BuildProfilesHtml(), "Profiles"),
+            "about:watches" => (BuildWatchesHtml(), "Watching"),
             _ => (Assets.NewTabHtml, "New Tab"),
         };
         SetTabUrl(tab, url);
@@ -2590,7 +2593,7 @@ public sealed partial class BrowserController : IAsyncDisposable
         if (!json.StartsWith(p, StringComparison.Ordinal)) return false;
         var i = p.Length; var n = 0;
         while (i < json.Length && char.IsDigit(json[i]) && n < 1000) n = n * 10 + (json[i++] - '0');
-        return n is >= 10 and <= 15 or >= 22 and <= 26 or >= 70 and <= 79 or 97 or 102;
+        return n is >= 10 and <= 15 or >= 22 and <= 26 or >= 70 and <= 79 or 97 or 102 or 121 or 122;
     }
 
     /// <summary>Starts the split-toolbar bar view (main thread).</summary>
@@ -2713,6 +2716,7 @@ public sealed partial class BrowserController : IAsyncDisposable
                     case "ussave": PushJson(sender, JsonSerializer.Serialize(new { b = 91, ok = false, err = MessageTrust.PersonRefusal })); break;
                     case "flowapprove": FlowUiNotice(sender, false, MessageTrust.PersonRefusal); break;
                     case "apiapprove": ApiUiNotice(sender, false, MessageTrust.PersonRefusal); break;
+                    case "wtadd": PushJson(sender, JsonSerializer.Serialize(new { b = 102, m = MessageTrust.PersonRefusal, bad = true })); break;
                     case "ustoggle": PushScripts(sender); break;
                 }
                 return;
@@ -2765,6 +2769,7 @@ public sealed partial class BrowserController : IAsyncDisposable
                             else await NewTabAsync(string.IsNullOrEmpty(arg) ? null : arg, default);
                             break;
                         case "imgcopy": case "imgsave": await ImageAsync(PerTab ? tab : active, verb == "imgsave", arg); break;
+                        case "wtadd" or "wtget" or "wtset" or "wtdel" or "wtnow" or "wtseen" or "wtopen": await WatchVerbAsync(own, verb, arg); break;
                         case "newprivtab": await NewTabAsync(string.IsNullOrEmpty(arg) ? null : arg, default, priv: true); break;
                         case "ghost": SetGhost(arg == "" ? !_ghost : arg == "1"); break;
                         case "pipst":
@@ -3164,7 +3169,7 @@ public sealed partial class BrowserController : IAsyncDisposable
         var tabs = Tabs.All.Where(t => !t.IsClosed).Select(t => new
         {
             id = t.Id.ToString("N")[..8],
-            title = t.LastTitle ?? (t.LastUrl is "about:newtab" or "app://newtab" or "about:blank" ? "New Tab" : t.LastUrl == "about:help" ? "How to use" : t.LastUrl == "about:shortcuts" ? "Shortcuts" : t.LastUrl == "about:history" ? "History" : t.LastUrl == "about:import" ? "Import" : t.LastUrl == "about:passwords" ? "Passwords" : t.LastUrl == "about:flows" ? "Flows & activity" : t.LastUrl == "about:apis" ? "Site APIs" : t.LastUrl == "about:personality" ? "Personality" : t.LastUrl == "about:roadmap" ? "Planned features" : t.LastUrl == "about:ollama" ? "Ollama" : t.LastUrl == "about:profiles" ? "Profiles" : t.LastUrl),
+            title = t.LastTitle ?? (t.LastUrl is "about:newtab" or "app://newtab" or "about:blank" ? "New Tab" : t.LastUrl == "about:help" ? "How to use" : t.LastUrl == "about:shortcuts" ? "Shortcuts" : t.LastUrl == "about:history" ? "History" : t.LastUrl == "about:import" ? "Import" : t.LastUrl == "about:passwords" ? "Passwords" : t.LastUrl == "about:flows" ? "Flows & activity" : t.LastUrl == "about:apis" ? "Site APIs" : t.LastUrl == "about:personality" ? "Personality" : t.LastUrl == "about:roadmap" ? "Planned features" : t.LastUrl == "about:ollama" ? "Ollama" : t.LastUrl == "about:watches" ? "Watching" : t.LastUrl == "about:profiles" ? "Profiles" : t.LastUrl),
             url = t.LastUrl,
             icon = t.LastIcon,
             active = t.Id == activeId,
@@ -3243,6 +3248,7 @@ public sealed partial class BrowserController : IAsyncDisposable
             sess = _savedSession.Count,
             ag = AgentObj(),
             fc = FullControlObj(),
+            wt = WatchUiState(),
             split = SplitOn,
             fresh,
             src,
@@ -4920,7 +4926,7 @@ public sealed partial class BrowserController : IAsyncDisposable
                   u: location.href, t: document.title,
                   n: !!window.__brainNewTab, h: !!window.__brainHelp, y: !!window.__brainHist,
                   p: !!window.__brainImport, w: !!window.__brainPw, f: !!window.__brainFlows, k: !!window.__brainApis,
-                  s: !!window.__brainShortcuts, x: !!window.__brainPersonality, o: !!window.__brainOllama, r: !!window.__brainRoadmap, q: !!window.__brainProfiles,
+                  s: !!window.__brainShortcuts, x: !!window.__brainPersonality, o: !!window.__brainOllama, r: !!window.__brainRoadmap, q: !!window.__brainProfiles, v: !!window.__brainWatches,
                   m: typeof window.__brainInt === 'string' ? window.__brainInt : '',
                   i: (document.querySelector("link[rel~='icon']") || document.querySelector("link[rel='shortcut icon']") || {}).href ||
                      (/^https?:$/.test(location.protocol) ? location.origin + '/favicon.ico' : '')
@@ -4958,8 +4964,9 @@ public sealed partial class BrowserController : IAsyncDisposable
                 var isRoad = own && root.TryGetProperty("r", out var rr) && rr.GetBoolean();
                 var isApis = own && root.TryGetProperty("k", out var kk) && kk.GetBoolean();
                 var isProf = own && root.TryGetProperty("q", out var qq) && qq.GetBoolean();
-                SetTabUrl(tab, isProf ? "about:profiles" : isNt ? "about:newtab" : isHelp ? "about:help" : isSc ? "about:shortcuts" : isHist ? "about:history" : isImp ? "about:import" : isPw ? "about:passwords" : isFlows ? "about:flows" : isApis ? "about:apis" : isPers ? "about:personality" : isRoad ? "about:roadmap" : isOll ? "about:ollama" : WebUrlOrKeep(native ?? evalUrl, tab.LastUrl) ?? "");
-                tab.LastTitle = isProf ? "Profiles" : isNt ? "New Tab" : isHelp ? "How to use" : isSc ? "Keyboard shortcuts" : isHist ? "History" : isImp ? "Import browser data" : isPw ? "Passwords" : isFlows ? "Flows & activity" : isApis ? "Site APIs" : isPers ? "Personality" : isRoad ? "Planned features" : isOll ? "Ollama" : root.GetProperty("t").GetString();
+                var isWatch = own && root.TryGetProperty("v", out var vv) && vv.GetBoolean();
+                SetTabUrl(tab, isWatch ? "about:watches" : isProf ? "about:profiles" : isNt ? "about:newtab" : isHelp ? "about:help" : isSc ? "about:shortcuts" : isHist ? "about:history" : isImp ? "about:import" : isPw ? "about:passwords" : isFlows ? "about:flows" : isApis ? "about:apis" : isPers ? "about:personality" : isRoad ? "about:roadmap" : isOll ? "about:ollama" : WebUrlOrKeep(native ?? evalUrl, tab.LastUrl) ?? "");
+                tab.LastTitle = isWatch ? "Watching" : isProf ? "Profiles" : isNt ? "New Tab" : isHelp ? "How to use" : isSc ? "Keyboard shortcuts" : isHist ? "History" : isImp ? "Import browser data" : isPw ? "Passwords" : isFlows ? "Flows & activity" : isApis ? "Site APIs" : isPers ? "Personality" : isRoad ? "Planned features" : isOll ? "Ollama" : root.GetProperty("t").GetString();
                 // u and i come from the same document — always reassign so a
                 // cross-site navigation can never keep the old site's icon.
                 var iRaw = root.GetProperty("i").GetString();
@@ -5913,6 +5920,9 @@ public sealed partial class BrowserController : IAsyncDisposable
         if (url.Equals("apis", StringComparison.OrdinalIgnoreCase) ||
             url.Equals("api", StringComparison.OrdinalIgnoreCase))
             return "about:apis";
+        if (url.Equals("watches", StringComparison.OrdinalIgnoreCase) ||
+            url.Equals("watching", StringComparison.OrdinalIgnoreCase))
+            return "about:watches";
         if (url.Equals("profiles", StringComparison.OrdinalIgnoreCase) ||
             url.Equals("profile", StringComparison.OrdinalIgnoreCase))
             return "about:profiles";
@@ -6052,6 +6062,7 @@ internal static class Assets
     private static readonly Lazy<string> _flows = new(() => Themed("BrAIn.Assets.flows.html"));
     private static readonly Lazy<string> _apis = new(() => Themed("BrAIn.Assets.apis.html"));
     private static readonly Lazy<string> _profiles = new(() => Themed("BrAIn.Assets.profiles.html"));
+    private static readonly Lazy<string> _watches = new(() => Themed("BrAIn.Assets.watches.html"));
     private static readonly Lazy<string> _combinedLib = new(() => BrainJs + "\n" + ChromeJs);
 
     public static string BrainJs => _brainJs.Value;
@@ -6068,6 +6079,7 @@ internal static class Assets
     public static string FlowsHtml => _flows.Value;
     public static string ApisHtml => _apis.Value;
     public static string ProfilesHtml => _profiles.Value;
+    public static string WatchesHtml => _watches.Value;
     public static string PersonalityHtml => _pers.Value;
     public static string RoadmapHtml => _roadmap.Value;
     public static string OllamaHtml => _ollama.Value;

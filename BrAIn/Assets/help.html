@@ -182,6 +182,18 @@
       and any command takes <code>--profile &lt;name&gt;</code>. On a Mac, extra profiles
       need macOS 14 (Sonoma) or newer.</p></div>
 
+    <h2>Watch this</h2>
+    <div class="card"><p>
+      Right-click a price, a stock label, a score or a status and pick
+      <b>Watch this for changes</b>. BrAIn checks it in the background, signed in as you,
+      in a hidden page that never becomes a tab or shows up in history. When it changes,
+      a card drops in under the toolbar with the old value struck through, the new one,
+      and a chart of the readings; <b>Open page</b> takes you there and points at it.</p>
+      <p>Everything you watch is on <a href="#" id="wtopen">about:watches</a>
+      (<b>⋮ → Library → Watching</b>): check now, pause, change how often (every 5 minutes
+      to once a day), or stop watching. Private tabs and Ghost mode can't watch pages.
+      macOS and Linux.</p></div>
+
     <h2>Keyboard shortcuts</h2>
     <div class="card keys">
       <div class="row"><span>Command palette / tab search</span><code>Ctrl+K · Ctrl+Shift+A</code></div>
@@ -270,6 +282,7 @@
         <span class="chip">page as Markdown</span>
         <span class="chip">rewind history (opt-in)</span>
         <span class="chip">cookies</span>
+        <span class="chip">watch pages for changes</span>
       </div>
       <p>Typical agent flow: <code>browser_navigate</code> → <code>browser_snapshot</code>
         (gives element refs like <code>e5</code>) → <code>browser_click</code> /
@@ -295,6 +308,9 @@
   });
   document.getElementById('profopen').addEventListener('click', function (e) {
     e.preventDefault(); send('navigate:about:profiles');
+  });
+  document.getElementById('wtopen').addEventListener('click', function (e) {
+    e.preventDefault(); send('navigate:about:watches');
   });
   // stagger the section entrance — capped so later cards don't wait forever
   Array.prototype.forEach.call(document.querySelectorAll('.wrap > *'), function (el, i) {

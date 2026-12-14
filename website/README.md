@@ -4,6 +4,8 @@ Static product page. **No build step and no dependencies** — plain HTML/CSS/JS
 
 ```
 index.html            the page
+changelog.html        every release, generated from CHANGELOG.md by tools/changelog.py (search, filters, version rail)
+assets/changelog.js   the changelog page's script
 assets/style.css      styles — the app's palette (theme.css): warm near-black, glass panels, ember accent
 assets/app.js         aurora shader, demos (rewind / agent / tabs / shortcuts), chart, live download cards
 assets/og.png         social-card image (2400×1260 screenshot of the hero)
@@ -28,6 +30,14 @@ The Download section reads the **latest GitHub release** in the browser
 (`api.github.com/repos/GranTurismo/BrAIn/releases/latest`), so it needs network access.
 
 ## Ship a new release
+
+`changelog.html` is generated from the repository's `CHANGELOG.md`. After finishing the changelog entry, run
+
+```
+python3 website/tools/changelog.py      # rewrites website/changelog.html (chrome: tools/changelog.template.html)
+```
+
+and commit the result with the release; pushing `website/**` redeploys the site.
 
 Nothing to do on the website. Publish a GitHub release with the installers attached and the
 Download section picks it up on the next page load:

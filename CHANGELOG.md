@@ -2,6 +2,25 @@
 
 All notable changes to BrAIn. Releases and installers: https://github.com/GranTurismo/BrAIn/releases
 
+## 1.16.0 — 2026-12-14
+
+**Scope:** every platform gets 1.16.0. **macOS and Linux:** Watch this, below. **Windows:** only the version number;
+Watch this isn't built there yet (the menu item doesn't appear).
+
+### Added
+- **Watch this.** Right-click a price, stock label, score or status and pick **Watch this for changes**:
+  - BrAIn checks it in the background, signed in as you, in a hidden page: no tab, no history, no pop-ups, no
+    downloads, muted. Every 5 minutes to once a day (every hour by default), one check at a time.
+  - When it changes, a card drops in under the toolbar. The old value is struck through and the new one rolls in, with
+    the change in % and a chart of the readings. **Open page** goes there and rings the value with what it was.
+  - When BrAIn isn't in front, the Dock icon bounces once (Linux: the window asks for attention) and the card waits.
+  - **about:watches** (⋮ → Library → Watching) lists everything watched: check now, open, pause, how often, stop.
+  - It says so when the value is gone twice in a row, or when the page now opens another site (signed out?).
+  - Spacing and letter case don't count as a change ("$ 99.00" is "$99.00").
+- **`browser_watch`** MCP tool (add / list / check / remove) lets agents watch pages too; those are marked *added by
+  AI*. Adding from the page menu needs a person's own click: an agent's synthetic click or a page's own script is
+  refused. A selector that isn't valid CSS is refused without adding anything.
+
 ## 1.15.0 — 2026-12-14
 
 **Scope:** **every platform** (macOS, Windows, Linux). Extra profiles on macOS need macOS 14 (Sonoma) or newer. Windows

@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Watching — BrAIn</title>
+<script>
+  // Served via LoadRawString — flags itself so the host maps the tab to about:watches
+  // instead of the literal about:blank that location.href reports.
+  window.__brainWatches = 1;
+  // Snapshot baked in by the host; live updates arrive as b:121 pushes that chrome.js
+  // forwards to us via the 'brain-msg' document event (host: BrowserController.Watches.cs).
+  window.__brainWatchData = __BRAIN_WT_JSON__;
+</script>
+<style>
+/*@THEME*/
+  body { padding: 84px 24px 90px; }
+  .wrap { max-width: 820px; }
+  .head { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+  .logo { font-size: 30px; flex: none; }
+  .head h1 { font-size: 20px; font-weight: 600; color: #ece6e0; letter-spacing: -.01em; }
+  .eye { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; flex: none; margin-left: auto;
+    color: hsl(var(--h) 100% 78%); background: hsl(var(--h) 100% 70% / .12); box-shadow: inset 0 0 0 1px hsl(var(--h) 100% 70% / .2); }
+  .eye svg { width: 19px; height: 19px; animation: blink 4.2s ease-in-out 1s infinite; }
+  @keyframes blink { 0%, 44%, 50%, 100% { transform: scaleY(1); } 47% { transform: scaleY(.1); } }
+  .sub { font-size: 13.5px; margin-bottom: 18px; max-width: 640px; }
+  #stats { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 22px; min-height: 30px; }
+  #stats span { padding: 6px 12px; border-radius: 99px; font-size: 12px; color: #cfc8c1; background: var(--glass); border: 1px solid var(--line); }
+  #stats span b { color: #fff; font-weight: 650; }
+  #stats span.new { color: #6edcaa; border-color: rgba(110,220,170,.3); background: rgba(110,220,170,.08); }
+  #note { min-height: 0; margin: -10px 0 14px; font-size: 13px; color: #f0b35c; }
+  #note:empty { display: none; }
+
+  /* ---- a watched thing ---- */
+  .w {
+    --wc: 255,150,112;
+    position: relative; isolation: isolate; display: grid; grid-template-columns: 40px 1fr auto; gap: 4px 16px; align-items: start;
+    padding: 16px 18px 16px 16px; margin-bottom: 12px; border-radius: 18px; overflow: hidden;
+    background: linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.028));
+    border: 1px solid var(--line); box-shadow: 0 14px 36px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.05);
+    transition: border-color .3s, transform .45s cubic-bezier(.2,1.3,.3,1), opacity .35s, max-height .45s ease, margin .45s ease, padding .45s ease;
+    max-height: 420px;
+  }
+  .w.dn { --wc: 110,220,170; } .w.up { --wc: 255,179,107; }
+  .w.enter { animation: rise .55s cubic-bezier(.16,1,.3,1) both; animation-delay: calc(var(--i, 0) * 60ms); }
+  .w.gone { opacity: 0; transform: translateX(24px) scale(.98); max-height: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; border-width: 0; }
+  /* changed and not looked at yet: a light circles the edge until it is */
+  .w.unseen { border-color: transparent; }
+  .w.unseen::before { content: ""; position: absolute; left: 50%; top: 50%; width: 1400px; height: 1400px; margin: -700px 0 0 -700px; z-index: -2;
+    background: conic-gradient(from 0deg, rgba(var(--wc), .08) 0 55%, rgba(var(--wc), .95) 70%, #fff 72%, rgba(var(--wc), .95) 74%, rgba(var(--wc), .08) 90%);
+    animation: spin 4.5s linear infinite; }
+  .w.unseen::after { content: ""; position: absolute; inset: 1.5px; z-index: -1; border-radius: 16.5px;
+    background: radial-gradient(90% 120% at 0% 0%, rgba(var(--wc), .12), transparent 60%), linear-gradient(180deg, #221f1c, #191715); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  /* being checked: a soft light sweeps across */
+  .w .scan { position: absolute; inset: 0; z-index: 0; pointer-events: none; opacity: 0; transition: opacity .3s;
+    background: linear-gradient(100deg, transparent 30%, hsl(var(--h) 100% 75% / .10) 48%, hsl(var(--h) 100% 85% / .18) 50%, hsl(var(--h) 100% 75% / .10) 52%, transparent 70%);
+    background-size: 250% 100%; }
+  .w.checking .scan { opacity: 1; animation: sweep 1.25s linear infinite; }
+  @keyframes sweep { from { background-position: 125% 0; } to { background-position: -125% 0; } }
+  .w > * { position: relative; z-index: 1; }
+
+  .ic { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: rgba(255,255,255,.07);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); color: #fff; font-weight: 700; font-size: 16px; overflow: hidden; }
+  .ic img { width: 22px; height: 22px; object-fit: contain; }
+  .main { min-width: 0; }
+  .t { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .t a { color: #f4f0ec; font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .t a:hover { color: #fff; }
+  .tag { flex: none; padding: 2px 8px 2px 7px; border-radius: 99px; font-size: 10.5px; font-weight: 700; letter-spacing: .2px;
+    display: inline-flex; align-items: center; gap: 5px; }
+  .tag.ch { color: rgb(var(--wc)); background: rgba(var(--wc), .14); }
+  .tag.ch i { width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--wc)); animation: pulse 1.6s ease-out infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(var(--wc), .6); } 100% { box-shadow: 0 0 0 7px rgba(var(--wc), 0); } }
+  .tag.ai { color: #b8a6ff; background: rgba(150,120,255,.14); }
+  .tag.pa { color: #a39c96; background: rgba(255,255,255,.07); }
+  .site { color: var(--dim); font-size: 12px; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .val { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-top: 10px; }
+  .now { color: #fff; font-size: 24px; font-weight: 760; letter-spacing: -.02em; line-height: 1.2; font-variant-numeric: tabular-nums;
+    display: inline-flex; align-items: baseline; max-width: 100%; }
+  .now.txt { font-size: 14.5px; font-weight: 600; letter-spacing: 0; line-height: 1.45; display: block; color: #ece7e2;
+    max-height: 4.4em; overflow: hidden; }
+  .was { color: #8f8881; font-size: 13.5px; font-weight: 600; text-decoration: line-through; text-decoration-color: rgba(var(--wc), .9);
+    text-decoration-thickness: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .was.txt { white-space: normal; max-height: 2.9em; flex-basis: 100%; font-size: 12.5px; }
+  .delta { padding: 3px 9px; border-radius: 9px; font-size: 12px; font-weight: 760; color: rgb(var(--wc)); background: rgba(var(--wc), .14);
+    border: 1px solid rgba(var(--wc), .3); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .od { display: inline-block; height: 1.2em; overflow: hidden; vertical-align: bottom; }
+  .oc { display: block; transform: translateY(calc(var(--o) * -1.2em)); }
+  .oc i { display: block; height: 1.2em; font-style: normal; text-align: center; }
+  .rolling .oc { transition: transform 1.2s cubic-bezier(.16,1,.3,1) calc(var(--k) * 80ms); transform: translateY(calc(var(--n) * -1.2em)); }
+  .flash { animation: flash 1.6s ease-out; }
+  @keyframes flash { 0% { color: rgb(var(--wc)); text-shadow: 0 0 20px rgba(var(--wc), .6); } 100% { color: #fff; text-shadow: none; } }
+
+  .spark { position: relative; height: 34px; margin-top: 10px; }
+  .spark svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  .spark .l { fill: none; stroke: rgb(var(--wc)); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke;
+    stroke-dasharray: 140; stroke-dashoffset: 140; animation: draw 1.3s cubic-bezier(.5,0,.2,1) .15s forwards; }
+  .spark .a { fill: url(#none); opacity: 0; animation: fade .8s ease .7s forwards; }
+  .spark .end { position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; background: rgb(var(--wc));
+    opacity: 0; animation: fade .2s ease 1.3s forwards, pulse 1.8s ease-out 1.6s infinite; }
+  .spark .tip { position: absolute; bottom: 100%; transform: translate(-50%, -4px); padding: 3px 8px; border-radius: 7px; font-size: 11px; white-space: nowrap;
+    background: #2a2622; color: #f1ece7; border: 1px solid rgba(255,255,255,.1); pointer-events: none; opacity: 0; transition: opacity .12s; }
+  .spark:hover .tip { opacity: 1; }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  @keyframes fade { to { opacity: 1; } }
+
+  .msg { margin-top: 10px; font-size: 12.5px; color: #f0b35c; display: flex; gap: 8px; align-items: center; }
+  .msg a { color: #ffd08a; text-decoration: underline; cursor: pointer; }
+
+  .side { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; min-width: 186px; }
+  .when { font-size: 11.5px; color: var(--dim); text-align: right; line-height: 1.5; }
+  .when b { color: #bdb6af; font-weight: 600; }
+  .acts { display: flex; gap: 6px; align-items: center; }
+  .b { border: 0; cursor: pointer; border-radius: 10px; padding: 7px 12px; font: 600 12px var(--font); color: #e6e1dc; background: rgba(255,255,255,.07);
+    transition: background .15s, transform .1s, color .15s; display: inline-flex; align-items: center; gap: 6px; }
+  .b:hover { background: rgba(255,255,255,.13); color: #fff; }
+  .b:active { transform: scale(.96); }
+  .b.pri { background: hsl(var(--h) 100% 70% / .16); color: hsl(var(--h) 100% 82%); }
+  .b.pri:hover { background: hsl(var(--h) 100% 70% / .26); }
+  .b.ic2 { padding: 7px 8px; color: #8f8881; }
+  .b.ic2:hover { color: #ff9aa6; background: rgba(255,107,122,.12); }
+  .b svg { width: 14px; height: 14px; }
+  .b.busy svg { animation: spin .8s linear infinite; }
+  select { appearance: none; -webkit-appearance: none; border: 1px solid var(--line); border-radius: 10px; padding: 6px 26px 6px 10px; cursor: pointer;
+    font: 600 12px var(--font); color: #d9d3cd; background: rgba(255,255,255,.05) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23a39c96' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 9px center / 10px 6px; }
+  select:hover { border-color: rgba(255,255,255,.16); }
+  option { background: #1f1c19; }
+
+  /* ---- nothing watched yet: a price under watch drops, over and over ---- */
+  .empty { display: grid; grid-template-columns: 290px 1fr; gap: 34px; align-items: center; padding: 30px 32px; border-radius: 22px;
+    background: linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,.02)); border: 1px solid var(--line); }
+  .demo { position: relative; height: 190px; border-radius: 16px; background: #f6f3ef; overflow: hidden; box-shadow: 0 18px 40px rgba(0,0,0,.4); }
+  .demo .bar { height: 22px; background: #e8e3dd; display: flex; gap: 5px; align-items: center; padding: 0 9px; }
+  .demo .bar i { width: 7px; height: 7px; border-radius: 50%; background: #cfc8c1; }
+  .demo .ln { position: absolute; left: 18px; height: 8px; border-radius: 4px; background: #e2ddd7; }
+  .demo .img { position: absolute; left: 18px; top: 40px; width: 92px; height: 92px; border-radius: 12px;
+    background: linear-gradient(135deg, #ffd0a8, #ff9fb3); }
+  .demo .price { position: absolute; left: 130px; top: 98px; padding: 4px 8px; border-radius: 8px; color: #191512; font: 800 22px var(--font);
+    letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .demo .price .od { height: 1.2em; }
+  .demo .price .oc { transition: transform 1.1s cubic-bezier(.16,1,.3,1) calc(var(--k) * 80ms); }
+  .demo .ring { position: absolute; left: 124px; top: 92px; width: 98px; height: 44px; border-radius: 12px;
+    box-shadow: 0 0 0 2px #6edcaa, 0 0 0 7px rgba(110,220,170,.18), 0 0 30px 6px rgba(110,220,170,.35); opacity: 0; transform: scale(1.15);
+    transition: opacity .3s, transform .6s cubic-bezier(.2,1.45,.35,1); }
+  .demo.on .ring { opacity: 1; transform: none; }
+  .demo .tagx { position: absolute; left: 126px; top: 146px; padding: 4px 9px; border-radius: 8px; font: 750 11.5px var(--font); color: #0c4d37;
+    background: #c9f3e0; opacity: 0; transform: translateY(6px) scale(.9); transition: opacity .3s, transform .5s cubic-bezier(.2,1.6,.3,1); }
+  .demo.drop .tagx { opacity: 1; transform: none; }
+  .demo .cur { position: absolute; width: 18px; height: 18px; left: 250px; top: 170px; transition: transform 1s cubic-bezier(.3,.7,.2,1);
+    filter: drop-shadow(0 2px 3px rgba(0,0,0,.35)); }
+  .demo.point .cur { transform: translate(-80px, -58px); }
+  .empty h3 { font-size: 18px; color: #fff; font-weight: 650; margin-bottom: 8px; letter-spacing: -.01em; }
+  .empty p { color: var(--mut); font-size: 13.5px; line-height: 1.65; }
+  .empty p + p { margin-top: 8px; }
+  .empty .k { display: inline-block; padding: 1px 8px; border-radius: 7px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.1);
+    color: #f0ebe6; font-weight: 600; font-size: 12.5px; }
+
+  .foot { margin-top: 30px; font-size: 12px; color: var(--dim); }
+  @media (max-width: 680px) {
+    .w { grid-template-columns: 40px 1fr; }
+    .side { grid-column: 1 / -1; align-items: flex-start; min-width: 0; }
+    .when { text-align: left; }
+    .empty { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="head"><span class="logo">BrAIn</span><h1>Watching</h1>
+      <span class="eye"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12c2.7-4.6 6.2-7 10-7s7.3 2.4 10 7c-2.7 4.6-6.2 7-10 7S4.7 16.6 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span></div>
+    <p class="sub">BrAIn checks these in the background, signed in as you, and tells you the moment one changes.
+      The checks never open a tab and never show up in your history.</p>
+    <div id="stats"></div>
+    <div id="note"></div>
+    <div id="list"></div>
+    <div class="foot">Internal page &middot; <a href="#" id="back">&larr; Back to new tab</a></div>
+  </div>
+<script>
+  var data = window.__brainWatchData || { list: [], every: [5, 15, 60, 360, 1440] };
+  var $ = function (id) { return document.getElementById(id); };
+  var reduce = false; try { reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { }
+  var shown = {};      // id -> the reading last drawn (a new one rolls in)
+  var seenTimers = {};
+  var EVERY = { 5: 'Every 5 minutes', 15: 'Every 15 minutes', 60: 'Every hour', 360: 'Every 6 hours', 1440: 'Every day' };
+  var IC = {
+    refresh: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.7"/><path d="M13.4 1.6v3h-3"/></svg>',
+    open: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h4v4M13 3 7.5 8.5M11.5 9.5V13H3V4.5h3.5"/></svg>',
+    pause: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5.6 3.6v8.8M10.4 3.6v8.8"/></svg>',
+    play: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 3.3v9.4a.6.6 0 0 0 .9.5l7.3-4.7a.6.6 0 0 0 0-1L5.9 2.8a.6.6 0 0 0-.9.5z"/></svg>',
+    del: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>'
+  };
+  function send(cmd) { try { window.external && window.external.sendMessage('brain:' + cmd); } catch (e) { } }
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function ago(t) {
+    if (!t) return 'not yet';
+    var s = Math.max(0, (data.now || Date.now() / 1000) - t + (Date.now() / 1000 - (data._at || Date.now() / 1000)));
+    if (s < 45) return 'just now';
+    if (s < 3600) return Math.round(s / 60) + ' min ago';
+    if (s < 86400) return Math.round(s / 3600) + ' h ago';
+    if (s < 172800) return 'yesterday';
+    return new Date(t * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  }
+  function until(t) {
+    if (!t) return '';
+    var s = t - (data.now || 0) - (Date.now() / 1000 - (data._at || Date.now() / 1000));
+    if (s <= 30) return 'any moment';
+    if (s < 3600) return 'in ' + Math.max(1, Math.round(s / 60)) + ' min';
+    if (s < 86400) return 'in ' + Math.round(s / 3600) + ' h';
+    return 'in ' + Math.round(s / 86400) + ' d';
+  }
+  function delta(a, b) {
+    if (a == null || b == null || a === 0 || a === b) return null;
+    var p = (b - a) / Math.abs(a) * 100, x = Math.abs(p);
+    return { up: p > 0, t: (p > 0 ? '↑ ' : '↓ ') + (x < 10 ? x.toFixed(1) : x.toFixed(0)) + '%' };
+  }
+  function odo(from, to) {
+    var fd = String(from || '').replace(/[^0-9]/g, ''), nd = to.replace(/[^0-9]/g, '').length, out = '', di = 0, col = '';
+    for (var d = 0; d <= 9; d++) col += '<i>' + d + '</i>';
+    for (var i = 0; i < to.length; i++) {
+      var ch = to.charAt(i);
+      if (ch >= '0' && ch <= '9') {
+        var k = fd.length - nd + di, old = k >= 0 && k < fd.length ? +fd.charAt(k) : +ch;
+        out += '<span class="od" style="--o:' + old + ';--n:' + ch + ';--k:' + di + '"><span class="oc">' + col + '</span></span>';
+        di++;
+      } else out += esc(ch);
+    }
+    return out;
+  }
+  function spark(w) {
+    var pts = (w.hist || []).filter(function (p) { return p.n != null; });
+    if (pts.length < 2) return '';
+    var W = 600, H = 34, ns = pts.map(function (p) { return p.n; }), mn = Math.min.apply(null, ns), mx = Math.max.apply(null, ns), sp = mx - mn || 1;
+    var xy = pts.map(function (p, i) { return [i / (pts.length - 1) * W, H - 5 - (p.n - mn) / sp * (H - 10)]; });
+    var d = 'M' + xy.map(function (p) { return p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join(' L');
+    var last = xy[xy.length - 1], gid = 'g' + w.id;
+    var lo = pts[ns.indexOf(mn)], hi = pts[ns.indexOf(mx)];
+    return '<div class="spark"><svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"><defs><linearGradient id="' + gid + '" x1="0" x2="0" y1="0" y2="1">' +
+      '<stop offset="0" stop-color="rgb(var(--wc))" stop-opacity=".28"/><stop offset="1" stop-color="rgb(var(--wc))" stop-opacity="0"/></linearGradient></defs>' +
+      '<path class="a" style="fill:url(#' + gid + ')" d="' + d + ' L' + W + ' ' + H + ' L0 ' + H + ' Z"/><path class="l" pathLength="100" d="' + d + '"/></svg>' +
+      '<i class="end" style="left:' + (last[0] / W * 100).toFixed(2) + '%;top:' + (last[1] / H * 100).toFixed(2) + '%"></i>' +
+      '<span class="tip" style="left:' + (last[0] / W * 100).toFixed(2) + '%">Lowest ' + esc(lo.v) + ' · highest ' + esc(hi.v) + ' · ' + pts.length + ' readings</span></div>';
+  }
+  function card(w, i, fresh) {
+    var d = delta(w.prevNum, w.num), numeric = w.num != null && (w.text || '').length <= 24 && /\d/.test(w.text || '');
+    var cls = 'w' + (d ? (d.up ? ' up' : ' dn') : '') + (w.unseen ? ' unseen' : '') + (data.checking === w.id ? ' checking' : '') + (fresh ? ' enter' : '');
+    var ic = w.icon ? '<img src="' + esc(w.icon) + '" alt="">' : esc(String(w.site || '?').charAt(0).toUpperCase());
+    var tags = (w.unseen ? '<span class="tag ch"><i></i>Changed</span>' : '') + (w.by === 'agent' ? '<span class="tag ai">added by AI</span>' : '') +
+      (w.paused ? '<span class="tag pa">Paused</span>' : '');
+    var msg = '';
+    if (w.status === 'missing') msg = '<div class="msg">' + esc(w.err || 'BrAIn can’t find it on the page any more.') + ' <a data-a="open">Open the page</a> and watch it again.</div>';
+    else if (w.status === 'error') msg = '<div class="msg">' + esc(w.err || 'The page didn’t load.') + ' BrAIn tries again soon.</div>';
+    else if (w.err) msg = '<div class="msg">' + esc(w.err) + '</div>';
+    var val = w.text
+      ? '<div class="val">' + (numeric ? '<span class="now" data-now>' + esc(w.text) + '</span>' : '<span class="now txt" data-now>' + esc(w.text) + '</span>') +
+        (w.prev ? '<span class="was' + (numeric ? '' : ' txt') + '">' + esc(w.prev) + '</span>' : '') + (d ? '<span class="delta">' + d.t + '</span>' : '') + '</div>'
+      : '<div class="val"><span class="now txt" style="color:var(--dim)">' + (data.checking === w.id ? 'Taking a first look…' : 'Waiting for the first check') + '</span></div>';
+    var opts = (data.every || []).map(function (m) { return '<option value="' + m + '"' + (m === w.every ? ' selected' : '') + '>' + (EVERY[m] || m + ' min') + '</option>'; }).join('');
+    return '<div class="' + cls + '" data-id="' + esc(w.id) + '" style="--i:' + i + '"><i class="scan"></i>' +
+      '<div class="ic">' + ic + '</div>' +
+      '<div class="main"><div class="t"><a href="#" data-a="open" title="' + esc(w.url) + '">' + esc(w.title || w.site) + '</a>' + tags + '</div>' +
+      '<div class="site">' + esc(w.site) + '</div>' + val + spark(w) + msg + '</div>' +
+      '<div class="side"><div class="when"></div>' +
+      '<select data-a="every" aria-label="How often">' + opts + '</select>' +
+      '<div class="acts"><button class="b pri' + (data.checking === w.id ? ' busy' : '') + '" data-a="now">' + IC.refresh + 'Check now</button>' +
+      '<button class="b" data-a="open" title="Open the page">' + IC.open + '</button>' +
+      '<button class="b" data-a="pause" title="' + (w.paused ? 'Resume' : 'Pause') + '">' + (w.paused ? IC.play : IC.pause) + '</button>' +
+      '<button class="b ic2" data-a="del" title="Stop watching">' + IC.del + '</button></div></div></div>';
+  }
+  function whenHtml(w) {
+    return data.checking === w.id ? '<b>Checking now…</b>' :
+      'Checked <b>' + ago(w.checked) + '</b>' + (w.changed ? '<br>Changed <b>' + ago(w.changed) + '</b>' : '') +
+      (!w.paused && w.next ? '<br>Next ' + until(w.next) : '');
+  }
+  function emptyHtml() {
+    if (data.ok === false) return '<div class="empty" style="grid-template-columns:1fr"><div><h3>Not on this system yet</h3>' +
+      '<p>Watching pages works in BrAIn for macOS and Linux. It is coming to Windows.</p></div></div>';
+    return '<div class="empty"><div class="demo" id="demo" aria-hidden="true"><div class="bar"><i></i><i></i><i></i></div>' +
+      '<i class="ln" style="top:40px;left:130px;width:120px"></i><i class="ln" style="top:56px;left:130px;width:90px"></i><i class="ln" style="top:72px;left:130px;width:104px"></i>' +
+      '<i class="img"></i><span class="price" id="dp"></span><i class="ring"></i><span class="tagx">↓ 23% · BrAIn told you</span>' +
+      '<svg class="cur" viewBox="0 0 24 24"><path d="M4 2.5 19 13l-6.7 1.3L9 21z" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg></div>' +
+      '<div><h3>Watch a price, a stock label, a score…</h3>' +
+      '<p>Right-click it on any page and choose <span class="k">Watch this for changes</span>.</p>' +
+      '<p>BrAIn looks again every hour, signed in as you. When it changes, a card drops from the toolbar with the old value and the new one, and it shows up here.</p></div></div>';
+  }
+  var demoT = 0;
+  function runDemo() {
+    clearTimeout(demoT);
+    var demo = $('demo'), dp = $('dp'); if (!demo || !dp) return;
+    var vals = ['$129.00', '$99.00'], step = 0;
+    var tick = function () {
+      if (!document.body.contains(demo)) return;
+      var from = vals[step % 2 ? 0 : 1], to = vals[step % 2 ? 1 : 0];
+      if (step % 2 === 0) { demo.className = 'demo'; dp.innerHTML = odo(to, to); demoT = setTimeout(function () { demo.classList.add('point'); }, 500);
+        demoT = setTimeout(function () { demo.classList.add('on'); }, 1500); }
+      else {
+        dp.innerHTML = odo(from, to);
+        requestAnimationFrame(function () { requestAnimationFrame(function () { dp.classList.add('rolling'); demo.classList.add('drop'); }); });
+      }
+      if (step % 2 === 0) dp.classList.remove('rolling');
+      step++;
+      demoT = setTimeout(tick, step % 2 ? 2400 : 3600);
+    };
+    if (reduce) { demo.className = 'demo on drop point'; dp.innerHTML = odo('$99.00', '$99.00'); return; }
+    tick();
+  }
+  function render() {
+    var list = data.list || [], stats = $('stats');
+    var ch = list.filter(function (w) { return w.unseen; }).length;
+    var nexts = list.filter(function (w) { return !w.paused && w.next; }).map(function (w) { return w.next; });
+    var soon = nexts.length ? Math.min.apply(null, nexts) : 0;
+    stats.innerHTML = list.length ? '<span><b>' + list.length + '</b> watched</span>' + (ch ? '<span class="new"><b>' + ch + '</b> changed</span>' : '') +
+      (data.checking ? '<span>Checking one now…</span>' : soon ? '<span>Next check ' + until(soon) + '</span>' : '') : '';
+    $('note').textContent = data.msg || '';
+    var box = $('list');
+    if (!list.length) { if (!box.querySelector('.empty')) { box.innerHTML = emptyHtml(); runDemo(); } return; }
+    if (box.querySelector('.empty')) box.innerHTML = '';
+    var have = {};
+    Array.prototype.forEach.call(box.querySelectorAll('.w'), function (el) { have[el.getAttribute('data-id')] = el; });
+    var frag = document.createDocumentFragment();
+    list.forEach(function (w, i) {
+      // an unchanged card stays as it is (its line is not drawn again); only its times move on
+      var sig = card(w, i, false), el = have[w.id];
+      if (!el || el._sig !== sig) {
+        var tmp = document.createElement('div');
+        tmp.innerHTML = el || firstPaint ? sig : card(w, i, true);
+        el = tmp.firstChild;
+        el._sig = sig;
+        // a reading that changed since the last draw rolls from the old value to the new one
+        var before = shown[w.id];
+        if (before !== undefined && before !== w.text && w.text && !reduce) roll(el, before, w.text);
+        else if (before === undefined && w.unseen && w.prev && !reduce) roll(el, w.prev, w.text);
+      }
+      shown[w.id] = w.text;
+      el.querySelector('.when').innerHTML = whenHtml(w);
+      frag.appendChild(el);
+      delete have[w.id];
+      if (w.unseen) markSeenLater(w.id);
+    });
+    Object.keys(have).forEach(function (id) { delete shown[id]; });
+    box.innerHTML = '';
+    box.appendChild(frag);
+    firstPaint = false;
+  }
+  var firstPaint = true;
+  function roll(el, from, to) {
+    var now = el.querySelector('[data-now]'); if (!now) return;
+    if (/\d/.test(to) && to.length <= 24 && !now.classList.contains('txt')) {
+      // the rolling digits are a picture of the number: the real text is there for screen readers, and comes back once it lands
+      now.innerHTML = '<span class="sr">' + esc(to) + '</span><span aria-hidden="true">' + odo(from, to) + '</span>';
+      requestAnimationFrame(function () { requestAnimationFrame(function () { now.classList.add('rolling'); setTimeout(function () { now.classList.add('flash'); }, 700); }); });
+      setTimeout(function () { if (now.querySelector('.od')) { now.classList.remove('rolling'); now.textContent = to; } }, reduce ? 0 : 1300 + 80 * to.replace(/[^0-9]/g, '').length + 300);
+    } else {
+      now.classList.add('flash');
+    }
+  }
+  // a change counts as seen once this page has shown it for a moment
+  function markSeenLater(id) {
+    if (seenTimers[id] || document.hidden) return;
+    seenTimers[id] = setTimeout(function () { delete seenTimers[id]; if (!document.hidden) send('wtseen:' + id); }, 4000);
+  }
+  function itemOf(el) { var w = el.closest('.w'); return w ? w.getAttribute('data-id') : null; }
+  $('list').addEventListener('click', function (e) {
+    if (!e.isTrusted) return;
+    var a = e.target.closest('[data-a]'); if (!a || a.tagName === 'SELECT') return;
+    e.preventDefault();
+    var id = itemOf(a); if (!id) return;
+    var w = (data.list || []).filter(function (x) { return x.id === id; })[0]; if (!w) return;
+    var act = a.getAttribute('data-a');
+    if (act === 'open') send('wtopen:' + id);
+    else if (act === 'now') { a.classList.add('busy'); send('wtnow:' + id); }
+    else if (act === 'pause') send('wtset:' + JSON.stringify({ id: id, paused: !w.paused }));
+    else if (act === 'del') {
+      var el = a.closest('.w');
+      el.style.maxHeight = el.offsetHeight + 'px';
+      requestAnimationFrame(function () { el.classList.add('gone'); });
+      setTimeout(function () { send('wtdel:' + id); }, reduce ? 0 : 380);
+    }
+  });
+  $('list').addEventListener('change', function (e) {
+    if (!e.isTrusted) return;
+    var s = e.target; if (s.tagName !== 'SELECT') return;
+    var id = itemOf(s); if (id) send('wtset:' + JSON.stringify({ id: id, every: +s.value }));
+  });
+  $('back').addEventListener('click', function (e) { e.preventDefault(); send('navigate:about:newtab'); });
+  document.addEventListener('brain-msg', function (e) {
+    var j = e.detail;
+    if (!j || j.b !== 121) return;
+    j._at = Date.now() / 1000;
+    data = j;
+    render();
+  });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) send('wtget'); });
+  window.addEventListener('focus', function () { send('wtget'); });
+  // "3 min ago" keeps moving
+  setInterval(function () { if (!document.hidden && (data.list || []).length) render(); }, 30000);
+  data._at = Date.now() / 1000;
+  render();
+</script>
+</body>
+</html>

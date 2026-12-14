@@ -3,3 +3,5 @@
 README.md
 Dockerfile
 .dockerignore
+# the changelog generator and its template are not part of the served site
+tools/

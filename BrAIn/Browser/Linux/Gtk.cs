@@ -55,6 +55,7 @@ internal static unsafe partial class Gtk
     [LibraryImport(LibGtk)] internal static partial void gtk_widget_hide(IntPtr w);
     [LibraryImport(LibGtk)] internal static partial void gtk_widget_show_all(IntPtr w);
     [LibraryImport(LibGtk)] internal static partial void gtk_widget_destroy(IntPtr w);
+    [LibraryImport(LibGtk)] internal static partial IntPtr gtk_offscreen_window_new();
     [LibraryImport(LibGtk)] internal static partial IntPtr gtk_widget_get_parent(IntPtr w);
     [LibraryImport(LibGtk)] internal static partial IntPtr gtk_widget_get_toplevel(IntPtr w);
     [LibraryImport(LibGtk)] internal static partial IntPtr gtk_widget_get_window(IntPtr w);
@@ -109,6 +110,7 @@ internal static unsafe partial class Gtk
     [LibraryImport(LibGtk)] internal static partial void gtk_window_set_keep_above(IntPtr w, int above);
     [LibraryImport(LibGtk)] internal static partial IntPtr gtk_window_get_focus(IntPtr w);
     [LibraryImport(LibGtk)] internal static partial int gtk_window_is_active(IntPtr w);
+    [LibraryImport(LibGtk)] internal static partial void gtk_window_set_urgency_hint(IntPtr w, int setting);
     [LibraryImport(LibGtk)] internal static partial void gtk_window_set_focus(IntPtr w, IntPtr widget);
     [LibraryImport(LibGtk)] internal static partial void gtk_window_set_decorated(IntPtr w, int decorated);
     [LibraryImport(LibGtk)] internal static partial void gtk_window_set_skip_taskbar_hint(IntPtr w, int skip);
