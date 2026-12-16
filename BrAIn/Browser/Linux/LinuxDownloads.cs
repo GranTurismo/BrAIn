@@ -147,6 +147,13 @@ internal static unsafe class LinuxDownloads
         try
         {
             if (_mgr is null) return;
+            // a helper is in control of this tab: nothing gets onto the computer
+            if (_ctl is { } ctl && ctl.HelpBlocksDownload(WebKit.webkit_download_get_web_view(download)))
+            {
+                WebKit.webkit_download_cancel(download);
+                ctl.HelpStoppedDownload();
+                return;
+            }
             GLib.g_object_ref(download);
             var req = WebKit.webkit_download_get_request(download);
             var item = _mgr.Begin(GLib.Str(req == IntPtr.Zero ? IntPtr.Zero : WebKit.webkit_uri_request_get_uri(req)) ?? "");

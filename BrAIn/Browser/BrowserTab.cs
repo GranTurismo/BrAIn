@@ -33,6 +33,10 @@ public sealed class BrowserTab
     /// Pushes meant for BrAIn's pages (whole history, bookmarks) need it, so a document that replaced one of them can't receive them.</summary>
     public bool InternalDoc { get; set; }
 
+    /// <summary>The page view as one number, whatever the system: the web view (macOS, Linux) or the window it is in (Windows per-tab views).
+    /// Zero: there is none of its own. For what is drawn over a page and for "Get help".</summary>
+    internal IntPtr ViewId => NativeView != IntPtr.Zero ? NativeView : WinView is Win.WinTabs.View { Closed: false } v ? v.Hwnd : IntPtr.Zero;
+
     /// <summary>DevTools network recorder: the newest document of this tab it has reported (older ones are history).</summary>
     public string? NetDoc { get; set; }
 

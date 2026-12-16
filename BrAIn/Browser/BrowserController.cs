@@ -22,11 +22,14 @@ public sealed partial class BrowserController : IAsyncDisposable
     private readonly int? _forcedCdpPort;
     private readonly bool _noToolbar;
     private readonly bool _noFullscreen;
-    // macOS: the toolbar lives in its own native web view above the page view
-    // (Browser/Mac/WkBar.cs). On by default; --no-split / BRAIN_SPLIT=0 falls
-    // back to the in-page toolbar that reserves space by shifting the page.
+    // The toolbar lives in its own native web view above the page view (Browser/Mac/WkBar.cs, Linux/LinuxBar.cs,
+    // Win/WinBar.cs). On by default; --no-split / BRAIN_SPLIT=0 falls back to the in-page toolbar that reserves
+    // space by shifting the page (on Windows also when the toolbar view can't be made).
     private readonly bool _splitMode = Environment.GetEnvironmentVariable("BRAIN_SPLIT") != "0";
-    private bool SplitOn => _splitMode && IsNative && !_noToolbar;
+    private bool SplitOn => _splitMode && (IsNative || _winBar) && !_noToolbar;
+    /// <summary>The toolbar is a view of its own, so a tab's view shows only the page.</summary>
+    internal bool ToolbarApart => SplitOn;
+    private volatile bool _winBar;
     // macOS split mode gives every tab its own WKWebView (Browser/Mac/WkTabs.cs):
     // switching tabs shows another view instead of reloading one shared page.
     // Windows does the same with WebView2 (Browser/Win/WinTabs.cs): one view per tab, parented to
@@ -37,7 +40,7 @@ public sealed partial class BrowserController : IAsyncDisposable
     private bool WinPerTab => _winTabsWanted && !_winTabsFailed;
     // Per-tab views owned by the native shell: macOS split mode, and Linux always (with the toolbar view when
     // split is on, otherwise the toolbar lives in each page like the Windows build's, or is absent with --no-toolbar).
-    private bool NativeTabs => SplitOn || IsLinux;
+    private bool NativeTabs => (SplitOn && !IsWindows) || IsLinux;
     private bool PerTab => NativeTabs || WinPerTab;
     private Win.WinTabs? _winTabs;
     private long _nsWindowNumber;
@@ -274,13 +277,15 @@ public sealed partial class BrowserController : IAsyncDisposable
             {
                 if (Tabs.ActiveExact?.Id != tabId) return;
                 _pageFsTab = tabId;
-                _pageFsOwnsWindow = !win.FullScreen;
-                if (_pageFsOwnsWindow) win.FullScreen = true;
+                _pageFsOwnsWindow = !Native.Win32.IsFullScreen;
+                Win.WinBar.PageFullscreen(true);
+                Native.Win32.SetFullScreen(win.WindowHandle, true);
             }
             else if (_pageFsTab == tabId)
             {
                 _pageFsTab = Guid.Empty;
-                if (_pageFsOwnsWindow && win.FullScreen) win.FullScreen = false;
+                Win.WinBar.PageFullscreen(false);
+                if (_pageFsOwnsWindow) Native.Win32.SetFullScreen(win.WindowHandle, false);
                 _pageFsOwnsWindow = false;
             }
         }
@@ -911,6 +916,7 @@ public sealed partial class BrowserController : IAsyncDisposable
             {
                 Native.Win32.ApplyBorderlessChrome(window.WindowHandle);
                 Native.Win32.RoundCorners(window.WindowHandle);
+                Native.Win32.SizeForScreen(window.WindowHandle, 1440, 900);
             }
             // macOS opens straight into fullscreen: the window is invisible from now until fullscreen is
             // reached (MacOpenFullScreen), then fades in already full screen — instead of sitting there at
@@ -936,13 +942,7 @@ public sealed partial class BrowserController : IAsyncDisposable
                 catch (Exception ex) { Log("hiding the window for launch failed: " + ex.Message); }
                 _ = Task.Delay(6000).ContinueWith(_ => RevealLinuxWindow(), TaskScheduler.Default);
             }
-            // Open fullscreen by default (macOS does this after the inline
-            // titlebar is applied, in InitializeMainDriverAsync).
-            if (IsWindows && !_noFullscreen)
-            {
-                try { window.FullScreen = true; }
-                catch (Exception ex) { Log("auto fullscreen failed: " + ex.Message); }
-            }
+            // (macOS and Linux open full screen. On Windows BrAIn has always opened as a window: there full screen hides the taskbar.)
             // Logical tabs share this single window/webview; only the main
             // driver needs wiring.
             Mark("window created");
@@ -974,7 +974,8 @@ public sealed partial class BrowserController : IAsyncDisposable
             window.RegisterLocationChangedHandler((_, _) => _winTabs?.NotifyMoved());
             window.RegisterFocusInHandler((_, _) =>
             {
-                if (Tabs.ActiveExact?.WinView is Win.WinTabs.View v) _winTabs?.FocusView(v);
+                if (Win.WinBar.HasFocus) Win.WinBar.FocusBar(); // it was in the toolbar when the window lost it
+                else FocusWinPage();
             });
         }
         if (IsMac)
@@ -1352,6 +1353,9 @@ public sealed partial class BrowserController : IAsyncDisposable
                 OnNewTab = (id, url) => _ = NewTabLikeAsync(Tabs.Find(id), url),
                 BlockPopup = (id, opener, url) => Tabs.Find(id) is { } t && QcBlocksPopup(t, opener, url),
                 OnFullScreen = PageFullScreen,
+                Downloads = Downloads,
+                BlockDownload = view => { var no = HelpBlocksDownload(view); if (no) HelpStoppedDownload(); return no; },
+                BlockApp = tell => { var no = HelpBlocksApp(); if (no && tell) HelpStoppedApp(); return no; },
             };
             _winTabs = ws;
 
@@ -1368,7 +1372,13 @@ public sealed partial class BrowserController : IAsyncDisposable
             Log("per-tab startup: environment ready (" + (ws.SharedEnvironment ? "shared" : "private") + "), connecting CDP on port " + ws.Port);
 
             _cdpBrowser = await Cdp.CdpClient.ConnectAsync(ws.Port, CancellationToken.None);
-            Log("per-tab startup: CDP connected, creating first view");
+            if (_splitMode)
+            {
+                Log("per-tab startup: CDP connected, creating the toolbar's view");
+                _winBar = true; // the toolbar may already say it is ready while it is being made
+                _winBar = await StartWinBarAsync(ws, win.WindowHandle, first);
+            }
+            Log("per-tab startup: creating first view");
             await EnsureTabViewAsync(first, startup: true);
             ShowTabView(first);
             _driverTab = first;
@@ -1420,6 +1430,8 @@ public sealed partial class BrowserController : IAsyncDisposable
             _winTabsFailed = true;
             var ws = _winTabs;
             _winTabs = null;
+            _winBar = false;
+            try { InvokeOnUi(Win.WinBar.Destroy); } catch { }
             try { ws?.CloseAll(); } catch { }
             try { if (_cdpBrowser is not null) await _cdpBrowser.DisposeAsync(); } catch { }
             _cdpBrowser = null;
@@ -1566,17 +1578,17 @@ public sealed partial class BrowserController : IAsyncDisposable
         PushChromeStateAll();
     }
 
-    /// <summary>Pushes one message to a tab's page view (macOS WKWebView or Windows WebView2).</summary>
+    /// <summary>Pushes one message to a tab's page view.</summary>
     private void PushToView(BrowserTab tab, string json)
     {
-        if (tab.WinView is Win.WinTabs.View wv) { _winTabs?.Push(wv, json); return; }
+        var wv = tab.WinView as Win.WinTabs.View;
         var view = tab.NativeView;
-        if (view == IntPtr.Zero || !NativeShell.TabsHas(view)) return;
+        if (wv is null && (view == IntPtr.Zero || !NativeShell.TabsHas(view))) return;
         // A web page can watch whatever is pushed into its view (see PageFeed): it only gets what a page has business with.
         // The address is the engine's own, so a page that has just loaded can never still count as one of BrAIn's pages.
         // (Only in split mode: without a toolbar view of its own the page-side script IS the toolbar and needs the whole state.)
-        var url = NativeShell.TabsUrl(view);
-        if (string.IsNullOrEmpty(url) || url == "about:blank") url = tab.LastUrl;
+        var url = !SplitOn ? null : wv is null ? NativeShell.TabsUrl(view) : _winTabs?.Url(wv);
+        if (string.IsNullOrEmpty(url) || url == "about:blank" || (wv is not null && url.StartsWith(Win.WinTabs.OwnDocument, StringComparison.Ordinal))) url = tab.LastUrl;
         // ...and the document must be the one BrAIn rendered (InternalDoc): a page another window navigated to about:blank in its place
         // keeps the internal address for a moment, but not the flag.
         if (SplitOn && !(MessageTrust.IsInternalUrl(url) && tab.InternalDoc))
@@ -1585,7 +1597,13 @@ public sealed partial class BrowserController : IAsyncDisposable
             if (safe is null) return;
             json = safe;
         }
-        NativeShell.TabsPush(view, json);
+        if (wv is not null) _winTabs?.Push(wv, json); else NativeShell.TabsPush(view, json);
+    }
+
+    /// <summary>Windows: the keyboard goes to the page of the tab that is shown.</summary>
+    private void FocusWinPage()
+    {
+        if (Tabs.ActiveExact?.WinView is Win.WinTabs.View v) _winTabs?.FocusView(v);
     }
 
     private async Task LoadHtmlWinAsync(BrowserTab tab, string html)
@@ -2450,15 +2468,16 @@ public sealed partial class BrowserController : IAsyncDisposable
                     default: throw new ArgumentException($"Unknown state '{state}'");
                 }
             }
+            if (IsWindows) Native.Win32.SetFullScreen(tab.Window.WindowHandle, state.Equals("fullscreen", StringComparison.OrdinalIgnoreCase));
             switch (state.ToLowerInvariant())
             {
                 case "maximized": tab.Window.Maximized = true; break;
                 case "minimized": tab.Window.Minimized = true; break;
-                case "fullscreen": tab.Window.FullScreen = true; break;
+                case "fullscreen": if (!IsWindows) tab.Window.FullScreen = true; break;
                 case "normal":
                     tab.Window.Minimized = false;
                     tab.Window.Maximized = false;
-                    tab.Window.FullScreen = false;
+                    if (!IsWindows) tab.Window.FullScreen = false;
                     break;
                 default: throw new ArgumentException($"Unknown state '{state}'");
             }
@@ -2596,20 +2615,32 @@ public sealed partial class BrowserController : IAsyncDisposable
         return n is >= 10 and <= 15 or >= 22 and <= 26 or >= 70 and <= 79 or 97 or 102 or 121 or 122;
     }
 
+    /// <summary>What the toolbar's own view runs before chrome.js. <paramref name="post"/>: how its messages leave the view.</summary>
+    private static string BarShim(string post) =>
+            "window.__BRAIN_ROLE='bar';" +
+            "window.external={sendMessage:function(m){try{" + post + "(String(m));}catch(e){}}," +
+            "receiveMessage:function(cb){window.__brainBarCb=cb;var q=window.__brainBarQ||[];window.__brainBarQ=null;" +
+            "q.forEach(function(o){try{cb(o)}catch(e){}});}};" +
+            "window.__brainBarPush=function(o){var cb=window.__brainBarCb;if(cb){try{cb(o)}catch(e){}}" +
+            "else{(window.__brainBarQ=window.__brainBarQ||[]).push(o);}};\n";
+    private const string BarHtml = "<!doctype html><html style=\"background:transparent\"><head><meta charset=\"utf-8\">" +
+            "<style>html,body{margin:0;background:transparent;overflow:hidden}</style></head><body></body></html>";
+
+    /// <summary>Windows: makes the toolbar's view. False: this computer can't, and the toolbar stays inside the pages.</summary>
+    private async Task<bool> StartWinBarAsync(Win.WinTabs ws, IntPtr hwnd, BrowserTab firstTab)
+    {
+        Win.WinBar.Log = Win.WinOverlay.Log = Log;
+        Win.WinBar.OnBarMessage = msg => HandleWebMessage(Tabs.Active ?? Tabs.All.FirstOrDefault() ?? firstTab, msg, fromBar: true);
+        Win.WinBar.FocusPage = FocusWinPage;
+        InvokeOnUi(() => UserInput.InstallWindows(hwnd)); // which commands came with a person's real click or key press (MessageTrust.NeedsPerson)
+        return await Win.WinBar.CreateAsync(ws, hwnd, BarShim("window.chrome.webview.postMessage") + Assets.ChromeJs, BarHtml);
+    }
+
     /// <summary>Starts the split-toolbar bar view (main thread).</summary>
     private void StartSplitBar(BrowserTab tab)
     {
         var nsWin = NativeShell.WindowById(tab.MacWindowNumber);
         if (nsWin == IntPtr.Zero) return;
-        const string shim =
-            "window.__BRAIN_ROLE='bar';" +
-            "window.external={sendMessage:function(m){try{window.webkit.messageHandlers.brain.postMessage(String(m));}catch(e){}}," +
-            "receiveMessage:function(cb){window.__brainBarCb=cb;var q=window.__brainBarQ||[];window.__brainBarQ=null;" +
-            "q.forEach(function(o){try{cb(o)}catch(e){}});}};" +
-            "window.__brainBarPush=function(o){var cb=window.__brainBarCb;if(cb){try{cb(o)}catch(e){}}" +
-            "else{(window.__brainBarQ=window.__brainBarQ||[]).push(o);}};\n";
-        const string html = "<!doctype html><html style=\"background:transparent\"><head><meta charset=\"utf-8\">" +
-            "<style>html,body{margin:0;background:transparent;overflow:hidden}</style></head><body></body></html>";
         // Keep a direct reference: the first tab leaves the tab registry when the
         // user closes it, but the window (and this view) live on.
         var firstTab = tab;
@@ -2617,17 +2648,18 @@ public sealed partial class BrowserController : IAsyncDisposable
         NativeShell.BarOnMessage = msg => HandleWebMessage(Tabs.Active ?? Tabs.All.FirstOrDefault() ?? firstTab, msg, fromBar: true);
         NativeShell.TabsOnMessage = OnPageViewMessage;
         UserInput.InstallLinux(); // which commands came with a person's real click or key press (MessageTrust.NeedsPerson)
-        NativeShell.BarCreate(nsWin, shim + Assets.ChromeJs, html, IsLinux ? ResolveIconPath() : null);
+        NativeShell.BarCreate(nsWin, BarShim("window.webkit.messageHandlers.brain.postMessage") + Assets.ChromeJs, BarHtml, IsLinux ? ResolveIconPath() : null);
     }
 
     private IntPtr SplitWindow()
     {
+        if (IsWindows) return _mainWindow?.WindowHandle ?? IntPtr.Zero;
         if (_nsWindowNumber != 0) return NativeShell.WindowById(_nsWindowNumber);
         return _driverTab is { } t && t.MacWindowNumber != 0 ? NativeShell.WindowById(t.MacWindowNumber) : IntPtr.Zero;
     }
 
-    /// <param name="ownDoc">macOS/Linux page views: whether the sending document carried the internal mark (one BrAIn rendered
-    /// itself); null elsewhere (Windows, the toolbar), where the tab's address decides alone.</param>
+    /// <param name="ownDoc">Page views: whether the sending document carried the internal mark (one BrAIn rendered itself); null elsewhere
+    /// (the toolbar, the one view all tabs share without per-tab views), where the tab's address decides alone.</param>
     private void HandleWebMessage(BrowserTab tab, string message, bool fromBar = false, bool? ownDoc = null)
     {
         if (string.IsNullOrEmpty(message)) return;
@@ -2770,6 +2802,7 @@ public sealed partial class BrowserController : IAsyncDisposable
                             break;
                         case "imgcopy": case "imgsave": await ImageAsync(PerTab ? tab : active, verb == "imgsave", arg); break;
                         case "wtadd" or "wtget" or "wtset" or "wtdel" or "wtnow" or "wtseen" or "wtopen": await WatchVerbAsync(own, verb, arg); break;
+                        case "hpstart" or "hpcopy" or "hpallow" or "hpdeny" or "hpgive" or "hpkeep" or "hptake" or "hptab" or "hpstop" or "hpcur": await HelpVerbAsync(verb, arg, fromBar); break;
                         case "newprivtab": await NewTabAsync(string.IsNullOrEmpty(arg) ? null : arg, default, priv: true); break;
                         case "ghost": SetGhost(arg == "" ? !_ghost : arg == "1"); break;
                         case "pipst":
@@ -2913,7 +2946,7 @@ public sealed partial class BrowserController : IAsyncDisposable
                                     else
                                         NativeShell.RepairWebViewFrame(nsWin);
                                 }
-                                else _mainWindow.FullScreen = !_mainWindow.FullScreen;
+                                else Native.Win32.SetFullScreen(_mainWindow.WindowHandle, !Native.Win32.IsFullScreen);
                             }); } catch { }
                             break;
                         case "topmost":
@@ -2930,6 +2963,7 @@ public sealed partial class BrowserController : IAsyncDisposable
                             try { InvokeOnUi(() =>
                             {
                                 if (_mainWindow is null) return;
+                                if (IsWindows && Native.Win32.IsFullScreen) { Native.Win32.SetFullScreen(_mainWindow.WindowHandle, false); return; }
                                 _mainWindow.Maximized = !_mainWindow.Maximized;
                                 _winMax = _mainWindow.Maximized;
                             }); } catch { }
@@ -3042,7 +3076,7 @@ public sealed partial class BrowserController : IAsyncDisposable
                             Recorder.Discard();
                             break;
                         case "recget": PushRec(); break;
-                        case "barready": Mark("toolbar painted"); PushChromeStateAll(); MaybeShowWelcome(); break;
+                        case "barready": Mark("toolbar painted"); PushChromeStateAll(); HelpBarReady(); MaybeShowWelcome(); break;
                         case "barh":
                             if (SplitOn)
                                 try { InvokeOnUi(() => NativeShell.BarLayout(SplitWindow(), arg)); } catch { }
@@ -3060,9 +3094,7 @@ public sealed partial class BrowserController : IAsyncDisposable
                                 try { InvokeOnUi(() =>
                                 {
                                     NativeShell.FocusPage(SplitWindow());
-                                    var pv = Tabs.Active?.NativeView ?? IntPtr.Zero;
-                                    if (pv != IntPtr.Zero && NativeShell.TabsHas(pv))
-                                        NativeShell.TabsPush(pv, "{\"b\":60,\"c\":\"" + arg + "\"}");
+                                    if (Tabs.Active is { } shown) PushToView(shown, "{\"b\":60,\"c\":\"" + arg + "\"}");
                                 }); } catch { }
                             break;
                         case "focuspage":
@@ -5261,6 +5293,7 @@ public sealed partial class BrowserController : IAsyncDisposable
     private void OllamaSideToggle(BrowserTab tab)
     {
         if (!SplitOn) { _ = NewTabAsync("about:ollama"); return; }
+        if (IsWindows) { _ = WinSideToggleAsync(tab); return; }
         var reopened = false;
         try
         {
@@ -5270,10 +5303,7 @@ public sealed partial class BrowserController : IAsyncDisposable
                 if (win == IntPtr.Zero) return;
                 if (!NativeShell.SideExists)
                 {
-                    const string shim =
-                        "window.__BRAIN_SIDE=true;" +
-                        "window.external={sendMessage:function(m){try{window.webkit.messageHandlers.brain.postMessage(String(m));}catch(e){}}};" +
-                        "window.__brainSidePush=function(o){document.dispatchEvent(new CustomEvent('brain-msg',{detail:o}));};\n";
+                    var shim = SideShim("window.webkit.messageHandlers.brain.postMessage");
                     NativeShell.SideOnMessage = msg => HandleWebMessage(Tabs.Active ?? tab, msg, fromBar: true);
                     if (!NativeShell.CreateSide(win, shim, BuildOllamaHtml())) return;
                 }
@@ -5284,6 +5314,31 @@ public sealed partial class BrowserController : IAsyncDisposable
         catch (Exception ex) { Log("ollama side panel failed: " + ex.Message); }
         // A fresh panel asks for its state itself when it loads; a re-shown one needs a push.
         if (reopened && NativeShell.SideOpen) _ = PushOllamaStateAsync();
+    }
+
+    private static string SideShim(string post) =>
+        "window.__BRAIN_SIDE=true;" +
+        "window.external={sendMessage:function(m){try{" + post + "(String(m));}catch(e){}}};" +
+        "window.__brainSidePush=function(o){document.dispatchEvent(new CustomEvent('brain-msg',{detail:o}));};\n";
+
+    private int _winSideBusy;
+
+    private async Task WinSideToggleAsync(BrowserTab tab)
+    {
+        if (Interlocked.Exchange(ref _winSideBusy, 1) == 1) return; // a second click while it is being made
+        try
+        {
+            var reopened = Win.WinBar.SideExists;
+            if (!reopened)
+            {
+                Win.WinBar.OnSideMessage = msg => HandleWebMessage(Tabs.Active ?? tab, msg, fromBar: true);
+                if (!await Win.WinBar.CreateSideAsync(SideShim("window.chrome.webview.postMessage"), BuildOllamaHtml())) return;
+            }
+            InvokeOnUi(() => { Win.WinBar.SetSideOpen(!Win.WinBar.SideOpen); });
+            if (reopened && Win.WinBar.SideOpen) await PushOllamaStateAsync();
+        }
+        catch (Exception ex) { Log("ollama side panel failed: " + ex.Message); }
+        finally { Volatile.Write(ref _winSideBusy, 0); }
     }
 
     private async Task PushOllamaStateAsync()
@@ -6034,6 +6089,16 @@ public sealed class JavaScriptException(string message) : Exception(message);
 
 internal static class Assets
 {
+    /// <summary>The "AI" pointer drawn over a page while an agent acts on it (76×68 points at 3×; the tip is at 16.6, 14.4).</summary>
+    public static byte[] AgentCursorPng()
+    {
+        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("BrAIn.Assets.agent-cursor.png")
+            ?? throw new InvalidOperationException("Embedded resource BrAIn.Assets.agent-cursor.png missing");
+        using var m = new MemoryStream();
+        stream.CopyTo(m);
+        return m.ToArray();
+    }
+
     private static string Load(string name)
     {
         var asm = Assembly.GetExecutingAssembly();
@@ -6045,6 +6110,9 @@ internal static class Assets
 
     private static readonly Lazy<string> _brainJs = new(() => Load("BrAIn.Assets.brain.js"));
     private static readonly Lazy<string> _chromeJs = new(() => Load("BrAIn.Assets.chrome.js"));
+    private static readonly Lazy<string> _helpPageJs = new(() => Load("BrAIn.Assets.help-page.js"));
+    /// <summary>What "Get help" knows about a page: runs in its own script world (see HelpSession).</summary>
+    public static string HelpPageJs => _helpPageJs.Value;
     private static readonly Lazy<string> _welcomeJs = new(() => Load("BrAIn.Assets.welcome.js"));
     private static readonly Lazy<string> _netRecJs = new(() => Load("BrAIn.Assets.netrec.js"));
     private static readonly Lazy<string> _theme = new(() => Load("BrAIn.Assets.theme.css"));

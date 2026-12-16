@@ -68,6 +68,8 @@ internal static unsafe partial class WebKit
     [LibraryImport(LibWk, StringMarshalling = StringMarshalling.Utf8)] internal static partial void webkit_user_content_manager_unregister_script_message_handler(IntPtr m, string name);
     [LibraryImport(LibWk, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial IntPtr webkit_user_script_new(string source, int frames, int time, IntPtr allow, IntPtr block);
+    [LibraryImport(LibWk, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial IntPtr webkit_user_script_new_for_world(string source, int frames, int time, string world, IntPtr allow, IntPtr block);
     [LibraryImport(LibWk)] internal static partial void webkit_user_script_unref(IntPtr script);
     [LibraryImport(LibWk)] internal static partial IntPtr webkit_javascript_result_get_js_value(IntPtr result);
 

@@ -20,10 +20,10 @@ internal static class LinuxBackdrop
 
     /// <summary>The injected helper the toolbar document gets: sets / clears the picture behind its popovers.</summary>
     internal const string Js =
-        "window.__brainBackdrop=function(u,t,w,h){var id='__brain_bd',e=document.getElementById(id);" +
+        "window.__brainBackdrop=function(u,t,w,h,x){var id='__brain_bd',e=document.getElementById(id);" +
         "if(!u){if(e)e.remove();return}" +
         "if(!e){e=document.createElement('div');e.id=id;(document.documentElement||document.body).insertBefore(e,(document.documentElement||document.body).firstChild)}" +
-        "e.style.cssText='position:fixed;left:0;top:'+t+'px;width:'+w+'px;height:'+h+'px;z-index:0;pointer-events:none;" +
+        "e.style.cssText='position:fixed;left:'+x+'px;top:'+t+'px;width:'+w+'px;height:'+h+'px;z-index:0;pointer-events:none;" +
         "background:url('+u+') 0 0/100% 100% no-repeat'};\n";
 
     /// <summary>A capture younger than this is reused (tooltips open and close constantly).</summary>
@@ -88,7 +88,7 @@ internal static class LinuxBackdrop
     }
 
     private static void Apply(string dataUrl, double top, int w, int h)
-        => LinuxBar.Eval($"window.__brainBackdrop&&window.__brainBackdrop('{dataUrl}',{top.ToString(System.Globalization.CultureInfo.InvariantCulture)},{w},{h})");
+        => LinuxBar.Eval($"window.__brainBackdrop&&window.__brainBackdrop('{dataUrl}',{top.ToString(System.Globalization.CultureInfo.InvariantCulture)},{w},{h},{LinuxWindow.CardInset})"); // where the page card starts
 
     /// <summary>The toolbar is back to its strip: drop the picture (and the cache — the page will have moved on).</summary>
     internal static void Clear()

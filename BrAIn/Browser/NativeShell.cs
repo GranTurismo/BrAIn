@@ -6,7 +6,8 @@ namespace BrAIn.Browser;
 /// The native "split shell" the macOS and Linux builds share: a window with a toolbar view over one web view per
 /// tab. This facade is the only thing <see cref="BrowserController"/> and the WebKit driver talk to — on macOS each
 /// call is exactly the Cocoa/WKWebView call the code made inline before the Linux port (Browser/Mac/*), on Linux it
-/// is the GTK/WebKitGTK equivalent (Browser/Linux/*). Windows never gets here (it has its own WebView2 views).
+/// is the GTK/WebKitGTK equivalent (Browser/Linux/*). Windows has its own WebView2 views (Browser/Win/WinTabs.cs) and comes here only for
+/// the parts marked OnWin: the toolbar and side panel, the agent's cursor and "Get help".
 ///
 /// Window "ids" are opaque numbers: the NSWindow windowNumber on macOS, the GtkWindow pointer on Linux.
 /// Everything must run on the UI thread, like the code underneath.
@@ -14,6 +15,7 @@ namespace BrAIn.Browser;
 internal static class NativeShell
 {
     private static bool OnMac => OperatingSystem.IsMacOS();
+    private static bool OnWin => OperatingSystem.IsWindows();
 
     // ------------------------------------------------------------------ windows
 
@@ -129,7 +131,7 @@ internal static class NativeShell
     // ------------------------------------------------------------------ per-tab views (WkTabs / LinuxTabs)
 
     /// <summary>The address the engine has committed in this view (null when it has none yet).</summary>
-    internal static string? TabsUrl(IntPtr view) => OnMac ? Mac.WkTabs.CurrentUrl(view) : Linux.LinuxTabs.CurrentUrl(view);
+    internal static string? TabsUrl(IntPtr view) => OnWin ? Win.WinTabs.UrlOf(view) : OnMac ? Mac.WkTabs.CurrentUrl(view) : Linux.LinuxTabs.CurrentUrl(view);
 
     internal static bool TabsHas(IntPtr view) => OnMac ? Mac.WkTabs.Has(view) : Linux.LinuxTabs.Has(view);
 
@@ -143,6 +145,7 @@ internal static class NativeShell
 
     internal static void TabsDestroy(IntPtr view)
     {
+        BrowserController.HelpViewGone(view);
         if (OnMac) Mac.WkTabs.Destroy(view); else Linux.LinuxTabs.Destroy(view);
     }
 
@@ -206,7 +209,7 @@ internal static class NativeShell
 
     // ------------------------------------------------------------------ toolbar + side panel (WkBar / LinuxBar)
 
-    internal static bool BarExists => OnMac ? Mac.WkBar.Exists : Linux.LinuxBar.Exists;
+    internal static bool BarExists => OnWin ? Win.WinBar.Exists : OnMac ? Mac.WkBar.Exists : Linux.LinuxBar.Exists;
 
     internal static Action<string>? BarOnMessage
     {
@@ -218,26 +221,26 @@ internal static class NativeShell
 
     internal static void BarLayout(IntPtr win, string? mode = null)
     {
-        if (OnMac) Mac.WkBar.Layout(win, mode); else Linux.LinuxBar.Layout(win, mode);
+        if (OnWin) Win.WinBar.Layout(mode); else if (OnMac) Mac.WkBar.Layout(win, mode); else Linux.LinuxBar.Layout(win, mode);
     }
 
     internal static void BarEval(string js)
     {
-        if (OnMac) Mac.WkBar.Eval(js); else Linux.LinuxBar.Eval(js);
+        if (OnWin) Win.WinBar.Eval(js); else if (OnMac) Mac.WkBar.Eval(js); else Linux.LinuxBar.Eval(js);
     }
 
     internal static void FocusBar(IntPtr win)
     {
-        if (OnMac) Mac.WkBar.FocusBar(win); else Linux.LinuxBar.FocusBar(win);
+        if (OnWin) Win.WinBar.FocusBar(); else if (OnMac) Mac.WkBar.FocusBar(win); else Linux.LinuxBar.FocusBar(win);
     }
 
     internal static void FocusPage(IntPtr win)
     {
-        if (OnMac) Mac.WkBar.FocusPage(win); else Linux.LinuxBar.FocusPage(win);
+        if (OnWin) Win.WinBar.FocusPage?.Invoke(); else if (OnMac) Mac.WkBar.FocusPage(win); else Linux.LinuxBar.FocusPage(win);
     }
 
-    internal static bool SideExists => OnMac ? Mac.WkBar.SideExists : Linux.LinuxBar.SideExists;
-    internal static bool SideOpen => OnMac ? Mac.WkBar.SideOpen : Linux.LinuxBar.SideOpen;
+    internal static bool SideExists => OnWin ? Win.WinBar.SideExists : OnMac ? Mac.WkBar.SideExists : Linux.LinuxBar.SideExists;
+    internal static bool SideOpen => OnWin ? Win.WinBar.SideOpen : OnMac ? Mac.WkBar.SideOpen : Linux.LinuxBar.SideOpen;
 
     internal static Action<string>? SideOnMessage
     {
@@ -248,11 +251,11 @@ internal static class NativeShell
         => OnMac ? Mac.WkBar.CreateSide(win, script, html) : Linux.LinuxBar.CreateSide(win, script, html);
 
     internal static bool SetSideOpen(IntPtr win, bool open)
-        => OnMac ? Mac.WkBar.SetSideOpen(win, open) : Linux.LinuxBar.SetSideOpen(win, open);
+        => OnWin ? Win.WinBar.SetSideOpen(open) : OnMac ? Mac.WkBar.SetSideOpen(win, open) : Linux.LinuxBar.SetSideOpen(win, open);
 
     internal static void EvalSide(string js)
     {
-        if (OnMac) Mac.WkBar.EvalSide(js); else Linux.LinuxBar.EvalSide(js);
+        if (OnWin) Win.WinBar.EvalSide(js); else if (OnMac) Mac.WkBar.EvalSide(js); else Linux.LinuxBar.EvalSide(js);
     }
 
     // ------------------------------------------------------------------ pop-ups
@@ -277,7 +280,7 @@ internal static class NativeShell
     // ------------------------------------------------------------------ clipboard
 
     internal static string? ClipboardText() => OnMac ? Mac.WkClipboard.Text() : Linux.LinuxClipboard.Text();
-    internal static bool SetClipboardText(string text) => OnMac ? Mac.WkClipboard.SetText(text) : Linux.LinuxClipboard.SetText(text);
+    internal static bool SetClipboardText(string text) => OnWin ? Native.Win32.SetClipboardText(text) : OnMac ? Mac.WkClipboard.SetText(text) : Linux.LinuxClipboard.SetText(text);
     internal static void SetClipboardSecret(string text) { if (OnMac) Mac.WkClipboard.SetSecret(text); else Linux.LinuxClipboard.SetSecret(text); }
     internal static void ClearClipboard() { if (OnMac) Mac.WkClipboard.Clear(); else Linux.LinuxClipboard.Clear(); }
     internal static bool ClipboardHoldsSecret() => OnMac ? Mac.WkClipboard.HoldsSecret() : Linux.LinuxClipboard.HoldsSecret();
@@ -287,17 +290,29 @@ internal static class NativeShell
 
     // ------------------------------------------------------------------ real input
 
-    internal static void RealClick(BrowserTab tab, IntPtr view, double x, double y, int button, int clickCount)
+    /// <summary>A point of the page in CSS pixels → the view's own points: they differ by the page zoom.</summary>
+    private static (double X, double Y) ToView(IntPtr view, double x, double y)
     {
+        var zoom = OnWin ? Win.WinTabs.ZoomOf(view) : OnMac ? Mac.ObjC.SendDouble(view, Mac.ObjC.Sel("pageZoom")) : Linux.WebKit.webkit_web_view_get_zoom_level(view);
+        return zoom > 0 ? (x * zoom, y * zoom) : (x, y);
+    }
+
+    /// <param name="from">2 with clickCount 2: only the second press of a double click, the first has been made already (macOS, Windows)</param>
+    internal static void RealClick(BrowserTab tab, IntPtr view, double x, double y, int button, int clickCount, int from = 1)
+    {
+        if (OnWin) { for (var n = from; n <= clickCount; n++) Win.WinHelp.Click(view, x, y, button, n); return; } // in the page's own pixels
+        (x, y) = ToView(view, x, y);
         // macOS: events go to the page's own view; BrAIn is neither raised nor activated and the pointer of the person
         // at the keyboard stays put (see MacInput) — an agent click must never land in whatever app they are using
-        if (OnMac) Mac.MacInput.Click(Mac.MacWindow.WindowByNumber(tab.MacWindowNumber), view, x, y, button, clickCount);
+        if (OnMac) Mac.MacInput.Click(Mac.MacWindow.WindowByNumber(tab.MacWindowNumber), view, x, y, button, clickCount, from);
         else Linux.LinuxInput.Click(Linux.LinuxWindow.WindowByNumber(tab.MacWindowNumber), view, x, y, button, clickCount);
     }
 
     internal static void RealMove(BrowserTab tab, IntPtr view, double x, double y)
     {
+        if (OnWin) { Win.WinHelp.Move(view, x, y); return; }
         var win = WindowById(tab.MacWindowNumber);
+        (x, y) = ToView(view, x, y);
         if (OnMac) Mac.MacInput.MoveTo(win, view, x, y); else Linux.LinuxInput.MoveTo(win, view, x, y);
     }
 
@@ -306,8 +321,83 @@ internal static class NativeShell
     {
         var win = WindowById(tab.MacWindowNumber);
         if (win == IntPtr.Zero) return;
+        (x, y) = ToView(view, x, y);
         if (OnMac) Mac.MacInput.SendMouseEvent(win, view, x, y, type); else Linux.LinuxInput.SendMouseEvent(win, view, x, y, type);
     }
+
+    // ------------------------------------------------------------------ the agent's visible cursor
+
+    /// <summary>Main thread. Whether the page view is in front of someone: in a window that is on screen.</summary>
+    internal static bool AgentCursorCanShow(IntPtr view)
+        => view != IntPtr.Zero && (OnWin ? Win.WinOverlay.CanShow(view) : OnMac ? Mac.WkAgentCursor.CanShow(view) : Linux.LinuxAgentCursor.CanShow(view));
+
+    /// <summary>Main thread. Sends the cursor to a point of the page (CSS pixels) and returns how long it takes to get
+    /// there, in milliseconds. The animation runs by itself; nothing runs once it has faded.</summary>
+    internal static int AgentCursorShow(IntPtr view, double x, double y, CursorAct act, (double X, double Y, double W, double H)? box)
+    {
+        if (!AgentCursorCanShow(view)) return 0;
+        var (vx, vy) = ToView(view, x, y);
+        if (box is { } b)
+        {
+            var (bx, by) = ToView(view, b.X, b.Y);
+            var (bw, bh) = ToView(view, b.W, b.H);
+            box = (bx, by, bw, bh);
+        }
+        return OnWin ? Win.WinOverlay.Show(view, vx, vy, act, box) : OnMac ? Mac.WkAgentCursor.Show(view, vx, vy, act, box) : Linux.LinuxAgentCursor.Show(view, vx, vy, act, box);
+    }
+
+    /// <summary>Main thread. Takes the cursor away at once (before a capture of the whole window).</summary>
+    internal static void AgentCursorHide(IntPtr view)
+    {
+        if (OnWin) Win.WinOverlay.Hide(view); else if (OnMac) Mac.WkAgentCursor.Hide(view); else Linux.LinuxAgentCursor.Hide();
+    }
+
+    // ------------------------------------------------------------------ "Get help": the picture and the helper's pointer (see Help/)
+
+    internal static bool HelpSupported => OnMac || (OnWin && Win.WinTabs.AppsGuarded) || (OperatingSystem.IsLinux() && Linux.LinuxEval.Available);
+
+    /// <summary>Main thread. Runs a script where the page's own scripts can't see or change it; its string result, or null.</summary>
+    internal static Task<string?> EvalApart(IntPtr view, string js, string world)
+        => OnWin ? Win.WinHelp.Eval(view, js, world) : OnMac ? Mac.MacView.Eval(view, js, world, closed: true) : Linux.LinuxEval.EvalAsync(view, js, world);
+
+    /// <summary>Main thread. Starts a picture of what the page view shows now. The task ends as soon as the page may change again; what it gives
+    /// makes the picture (any thread).</summary>
+    internal static async Task<Func<Help.HelpPicture?>?> HelpPicture(IntPtr view)
+    {
+        if (OnWin) return await Win.WinHelp.Picture(view);
+        return await (OnMac ? Mac.WkHelp.Picture(view) : Linux.LinuxHelp.Picture(view)) is { } p ? () => p : null;
+    }
+
+    /// <summary>Any thread. One part of the picture as a JPEG (quality 0 to 1).</summary>
+    internal static byte[]? HelpJpeg(Help.HelpPicture p, Help.HelpPicture.Box part, double quality)
+        => OnWin ? Win.WinHelp.Jpeg(p, part, quality) : OnMac ? Mac.WkHelp.Jpeg(p, part, quality) : Linux.LinuxHelp.Jpeg(p, part, quality);
+
+    internal static void HelpFrame(IntPtr view, bool seen) { if (OnWin) Win.WinOverlay.HelpFrame(view, seen); else if (OnMac) Mac.WkHelp.Frame(view, seen); else Linux.LinuxHelp.Frame(view, seen); }
+
+    internal static void HelpLook(IntPtr view, byte[] png, int w, int h, double tipX, double tipY)
+    {
+        if (OnWin) Win.WinOverlay.HelpLook(view, png, w, h, tipX, tipY); else if (OnMac) Mac.WkHelp.Look(view, png, w, h, tipX, tipY); else Linux.LinuxHelp.Look(view, png, w, h, tipX, tipY);
+    }
+
+    /// <summary>The helper's pointer at a point of the page (CSS pixels); x below zero takes it away.</summary>
+    internal static void HelpPoint(IntPtr view, double x, double y, bool ring)
+    {
+        if (x >= 0) (x, y) = ToView(view, x, y);
+        if (OnWin) Win.WinOverlay.HelpPoint(view, x, y, ring); else if (OnMac) Mac.WkHelp.Point(view, x, y, ring); else Linux.LinuxHelp.Point(view, x, y, ring);
+    }
+
+    internal static void HelpOutline(IntPtr view, double x, double y, double w, double h)
+    {
+        (x, y) = ToView(view, x, y);
+        (w, h) = ToView(view, w, h);
+        if (OnWin) Win.WinOverlay.HelpOutline(view, x, y, w, h); else if (OnMac) Mac.WkHelp.Outline(view, x, y, w, h); else Linux.LinuxHelp.Outline(view, x, y, w, h);
+    }
+
+    /// <summary>Main thread. From now on links to other apps in this view ask <see cref="BrowserController.HelpBlocksApp"/> first.
+    /// WebKitGTK never opens other apps by itself; on Windows every view asks from the start (WinTabs.Configure).</summary>
+    internal static void HelpGuardApps(IntPtr view) { if (OnMac) Mac.WkDownloads.GuardApps(view); }
+
+    internal static void HelpOff() { if (OnWin) Win.WinOverlay.HelpOff(); else if (OnMac) Mac.WkHelp.Off(); else if (OperatingSystem.IsLinux()) Linux.LinuxHelp.Off(); }
 
     // ------------------------------------------------------------------ cookies
 

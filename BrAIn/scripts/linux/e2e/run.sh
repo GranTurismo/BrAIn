@@ -74,7 +74,7 @@ for f in "$HERE"/tests/*.py; do
   flags="$(sed -n 's/^# docker: //p' "$f" | head -1)"
   out="$(mktemp)"
   # shellcheck disable=SC2086
-  docker run --rm --platform "$PLATFORM" $flags -v "$APP":/app:ro -v "$HERE":/e2e:ro -v "$SHOTS":/shots \
+  docker run --rm --platform "$PLATFORM" $flags -v "$APP":/app:ro -v "$HERE":/e2e:ro -v "$PROJECT/../website":/website:ro -v "$SHOTS":/shots \
       "$IMAGE" bash /e2e/lib/inside.sh "tests/$name.py" >"$out" 2>&1
   rc=$?
   RAN=$((RAN + 1))

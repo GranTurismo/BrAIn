@@ -922,7 +922,7 @@
             if (lock) { lock.style.opacity = '0'; lock.title = ''; }
             return;
         }
-        if (url === 'about:blank') {
+        if (url === 'about:blank' || url === 'about:newtab') {
             if (lastAddrUrl === 'about:blank') return;
             lastAddrUrl = 'about:blank';
             addr.innerHTML = H('<span class="dim">Search or type a URL</span>');
@@ -2231,6 +2231,140 @@
         b.style.display = 'flex';
     }
 
+    // ---------------- Get help: someone you trust sees this tab ----------------
+    // Lives in the toolbar's own view only (host push b:130 goes nowhere else: it carries the link). Every yes here is a real click,
+    // and the host checks that again (UserInput). What is drawn on the page itself comes from the host, over the web view.
+    var hp = null, hpOpen = false, hpCopied = false, hpDrawn = '', hpEndT = 0, hpAt = 0, hpNeedAt = 0, hpQ = '', hpQAt = 0;
+    var HP_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.6" cy="5" r="2.5"/><path d="M1.3 13.6c.2-2.8 1.9-4.6 4.3-4.6.8 0 1.5.2 2.1.5"/><path d="m9.4 8.6 5.2 2-2.2 1-1 2.2z" fill="currentColor"/></svg>';
+    function hpLive() { return !!hp && (hp.s === 'wait' || hp.s === 'ask' || hp.s === 'on' || hp.s === 'making'); }
+    function hpLabel() { return hpLive() ? 'Help: show status' : 'Get help from someone\u2026'; }
+    function hpMenu(sh) { if (hpLive()) { hpOpen = true; paintHp(sh); } else send('hpstart'); }
+    function hpClock(left) { return Math.floor(left / 60) + ':' + ('0' + left % 60).slice(-2); }
+    function hpLeft() { return Math.max(0, (hp.left || 0) - Math.floor((Date.now() - hpAt) / 1000)); }
+    function onHelp(sh, o) {
+        if (!o || ROLE !== 'bar') return;
+        if (o.s === 'copied') { hpCopied = o.ok !== false; paintHp(sh); return; }
+        var was = hp; hp = o; hpAt = Date.now();
+        clearTimeout(hpEndT);
+        if (o.s === 'making' || o.s === 'ask' || o.s === 'end') hpOpen = true;
+        if (o.s === 'making') hpCopied = false;
+        if (o.s === 'off') hpOpen = false;
+        if (was && was.give && o.s === 'on' && !o.control && o.can) o.give = true; // the question stays open while other news comes in
+        if (o.s === 'on') {
+            if (!was || was.s !== 'on') hpOpen = false;                         // let in: the pill takes over
+            if (o.need && !(was && was.need && was.need.label === o.need.label)) { hpOpen = true; hpNeedAt = Date.now(); }
+            if (o.wants) hpOpen = true;
+            else if (was && !o.need && (was.wants || was.need || (o.control && !was.control) || (was.why === 'tab' && !o.why))) hpOpen = false;
+            if (hpDrawn !== o.name) { hpDrawn = o.name; hpPointer(o.name); }
+        } else hpDrawn = '';
+        if (o.s === 'end') hpEndT = setTimeout(function () { hp = { s: 'off' }; hpOpen = false; paintHp(sh); }, 9000);
+        paintHp(sh);
+    }
+    setInterval(function () {                                                   // the link's countdown
+        if (!hp || hp.s !== 'wait') return;
+        var sh = sh0(), t = hpClock(hpLeft());
+        ['hpleft', 'hptime'].forEach(function (id) { var el = sh && sh.getElementById(id); if (el && el.textContent !== t) el.textContent = t; });
+    }, 1000);
+    function hpCard() {
+        var who = '<b>' + esc(hp.name || '') + '</b>', btn = function (c, cmd, text) { return '<button class="' + c + '" data-hp="' + cmd + '">' + text + '</button>'; };
+        var head = function (t, x) { return '<span class="top"><span class="k">' + HP_SVG + '</span><span class="qt"><b class="h">' + t + '</b>' + (x || '') + '</span><button class="x" data-hp="hide" aria-label="Hide">\u00d7</button></span>'; };
+        var row = function () { return '<span class="btns">' + [].slice.call(arguments).join('') + '</span>'; };
+        switch (hp.s) {
+            case 'making': return head('Making your link\u2026');
+            case 'wait': return head('Get help with a tab', 'Send this link to someone you trust. It opens in any browser, and <b>you</b> decide if they come in.') +
+                '<span class="lk" title="Copy link" data-hp="hpcopy">' + esc(String(hp.link).replace(/^https?:\/\//, '')) + '</span>' +
+                '<span class="more">Works once, for the next <i id="hpleft">' + hpClock(hpLeft()) + '</i>. They see one tab only. Password and card fields are hidden.</span>' +
+                row(btn('st', 'hpstop', 'Cancel'), btn('ok', 'hpcopy', hpCopied ? 'Copied \u2713' : 'Copy link'));
+            case 'ask': return head(who + ' wants to help you', 'Ask them for their number. It must be') +
+                '<span class="cd" aria-label="' + esc(hp.code) + '">' + esc(hp.code.slice(0, 2)) + ' ' + esc(hp.code.slice(2)) + '</span>' +
+                '<span class="more">Another number, or you didn\u2019t send a link? Don\u2019t let them in. They will see the tab you have open and can point at things, not click or type.</span>' +
+                row(btn('st', 'hpdeny', 'Don\u2019t allow'), btn('ok', 'hpallow', 'Allow'));
+            case 'end': return head(esc(hp.text)) + row(btn('ok', 'off', 'OK'));
+        }
+        if (hp.need) return hp.need.why === 'download'
+            ? head('A download was stopped', 'Nothing can be downloaded while ' + who + ' is in control.') + row(btn('st', 'hpstop', 'Stop help'), btn('ok', 'hide', 'OK'))
+            : hp.need.why === 'app' ? head('A link to another app was stopped', 'Nothing opens other apps on your computer while ' + who + ' is in control.') + row(btn('st', 'hpstop', 'Stop help'), btn('ok', 'hide', 'OK'))
+            : head('Only you can press this', '\u201c' + esc(hp.need.label) + '\u201d ' + esc(hp.need.why) + '. ' + who + ' showed you where it is. If it\u2019s what you want, press it yourself on the page.') +
+                row(btn('st', 'hpstop', 'Stop help'), btn('ok', 'hide', 'OK'));
+        if (hp.wants || hp.give) return head('Let ' + who + ' click and type?', 'Only on <b>' + esc(hp.site) + '</b>. Paying, deleting and sending still need your own click.') +
+            '<span class="warn">Did they contact <b>you</b> about a problem with your computer, bank or an account? That is how scams start. Press Stop help.</span>' +
+            row(btn('no', 'hpstop', 'Stop help'), btn('st', hp.wants ? 'hpkeep' : 'nogive', 'Not now'), btn('ok', 'hpgive', 'Give control'));
+        if (hp.why === 'tab') return head(who + ' can\u2019t see this tab', 'They stay with the tab you let them into.') + row(btn('st', 'hpstop', 'Stop help'), btn('ok', 'hptab', 'Show them this tab'));
+        if (hp.why === 'page') return head(who + ' can\u2019t see this page', 'BrAIn\u2019s own pages and files on your computer are never shared. Open a website to go on.') + row(btn('st', 'hpstop', 'Stop help'));
+        if (hp.why === 'zoom') return head(who + ' is paused', 'Zoom the page back out with two fingers so they can see it again.') + row(btn('st', 'hpstop', 'Stop help'));
+        if (hp.control) return head(who + ' can click and type here', 'On <b>' + esc(hp.site) + '</b>, until you take it back or open another site.') + row(btn('no', 'hpstop', 'Stop help'), btn('ok', 'hptake', 'Take back control'));
+        return head(who + ' can see this tab', hp.can ? 'They can point at things. They can\u2019t click or type.' : 'They can point at things. On bank and payment pages nobody else gets control.') +
+            row(btn('st', 'hpstop', 'Stop help'), hp.can ? btn('ok', 'give', 'Let them click and type\u2026') : '');
+    }
+    function paintHp(sh) {
+        var c = sh && sh.getElementById('hpcard'), p = sh && sh.getElementById('hppill');
+        if (!c || !p || !hp) return;
+        var show = hpOpen && hp.s !== 'off', html = show ? hpCard() : '';
+        if (c.__html !== html) { c.__html = html; c.innerHTML = H(html); }
+        var q = !show ? '' : hp.s === 'ask' ? 'ask ' + hp.code + ' ' + hp.name : hp.wants || hp.give ? 'give ' + hp.site : ''; // another person, another site: another question
+        if (q !== hpQ) { hpQ = q; hpQAt = Date.now(); }
+        c.classList.toggle('hp-ask', hp.s === 'ask' || !!hp.wants || !!hp.give);
+        c.style.display = show ? 'flex' : 'none';
+        var on = hp.s === 'on';
+        p.classList.toggle('on', on || hp.s === 'wait' || hp.s === 'ask');
+        p.classList.toggle('hp-ctl', on && !!hp.control);
+        p.classList.toggle('hp-off', on && !!hp.why);
+        var txt = on ? '<span class="n">' + esc(hp.name) + '</span><span class="w">' + (hp.why ? 'paused' : hp.control ? 'in control' : 'looking') + '</span>'
+            : '<span class="w">Help</span><span class="w" id="hptime">' + (hp.s === 'wait' ? hpClock(hpLeft()) : '') + '</span>';
+        txt = '<button class="m" data-hp="pill" aria-label="Help status">' + HP_SVG + txt + '</button>' + (on ? '<button class="s" data-hp="hpstop" title="End the help now">Stop</button>' : '');
+        if (p.__html !== txt) { p.__html = txt; p.innerHTML = H(txt); }
+    }
+    function wireHp(sh) {
+        // Around an open card the toolbar's view covers the page. What isn't a question gets out of the way of a click there, and
+        // "only you can press this" already when the mouse sets off towards the button it is about.
+        var away = function (e) {
+            if (!hpOpen || !hp || hp.s === 'ask' || hp.s === 'making' || hp.wants || hp.give) return;
+            if (e.type === 'mousemove' && !(hp.need && Date.now() - hpNeedAt > 1800 && e.clientY > 50)) return;
+            if (e.composedPath().some(function (n) { return n.id === 'hpcard' || n.id === 'hppill'; })) return;
+            hpOpen = false; paintHp(sh);
+        };
+        document.addEventListener('mousedown', away, true);
+        document.addEventListener('mousemove', away, true);
+        ['hpcard', 'hppill'].forEach(function (id) {
+            var el = sh.getElementById(id); if (!el) return;
+            el.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+            el.addEventListener('click', function (e) {
+                var b = e.target && e.target.closest && e.target.closest('[data-hp]');
+                if (!b || !e.isTrusted || !hp) return;                          // script-made clicks never count
+                e.stopPropagation();
+                var c = b.getAttribute('data-hp');
+                // a question can appear under the mouse just as it clicks something else: a yes only counts once it could be read
+                if ((c === 'hpallow' || c === 'hpgive') && Date.now() - hpQAt < 900) return;
+                if (c === 'pill') { hpOpen = !hpOpen; hp.give = false; }
+                else if (c === 'hide') { hpOpen = false; hp.give = false; if (hp.wants) send('hpkeep'); }
+                else if (c === 'off') { hp = { s: 'off' }; hpOpen = false; }
+                else if (c === 'give') hp.give = true;
+                else if (c === 'nogive') { hp.give = false; hpOpen = false; }
+                else { if (c === 'hptake') hpOpen = false; send(c === 'hpallow' ? c + ':' + hp.code : c === 'hpgive' ? c + ':' + hp.site : c); }       // the other cards go when the answer has been taken, see onHelp
+                paintHp(sh);
+            });
+        });
+    }
+    // The helper's pointer with their name: drawn here, where every script's letters are at hand, and handed to the host, which shows it
+    // over the page. Three pixels to a point.
+    function hpPointer(name) {
+        try {
+            var c = document.createElement('canvas'), x = c.getContext('2d'), font = '600 12px system-ui,sans-serif';
+            x.font = font;
+            var tw = Math.min(170, Math.ceil(x.measureText(name).width)), w = 20 + tw + 18 + 4, h = 50;
+            c.width = w * 3; c.height = h * 3;
+            x.scale(3, 3); x.font = font; x.textBaseline = 'middle'; x.lineJoin = 'round';
+            x.shadowColor = 'rgba(0,0,0,.35)'; x.shadowBlur = 9; x.shadowOffsetY = 3;
+            x.beginPath();
+            [[5, 4], [5, 22], [9.7, 17.8], [12.8, 24.8], [16, 23.4], [13, 16.6], [19.3, 16.2]].forEach(function (q, i) { i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1]); });
+            x.closePath(); x.lineWidth = 2.6; x.strokeStyle = '#fff'; x.stroke();
+            x.shadowColor = 'transparent'; x.fillStyle = '#12a594'; x.fill();
+            x.shadowColor = 'rgba(0,0,0,.3)'; x.beginPath(); x.roundRect(17, 24, tw + 18, 21, 10.5); x.fill();
+            x.shadowColor = 'transparent'; x.fillStyle = '#fff'; x.fillText(name, 26, 35, tw);
+            send('hpcur:' + c.width + ',' + c.height + ',5,4,' + c.toDataURL('image/png').split(',')[1]);
+        } catch (e) { }
+    }
+
     // ---------------- recorder UI ("show it once") ----------------
     var recAsked = false;
     function recLabel() { return (state.rec && state.rec.on) ? 'Stop recording • ' + state.rec.n + (state.rec.n === 1 ? ' step' : ' steps') : 'Record a flow…'; }
@@ -2483,18 +2617,25 @@
         b.classList.add('on');
         var inp = sh.getElementById('fin');
         try {
-            var sel = (getSelection().toString() || '').trim().slice(0, 80);
-            if (sel) inp.value = sel;
+            var gs = getSelection(), sel = (gs.toString() || '').trim().slice(0, 80);
+            findAt = null;
+            if (sel) { inp.value = sel; findAt = gs.getRangeAt(0).cloneRange(); } // start at the words that were selected
         } catch (e) { }
         inp.focus(); inp.select();
-        if (inp.value) findStep(sh, false);
+        if (inp.value) findStep(sh, false, true);
     }
 
     function closeFind(sh) {
         findOpen = false;
         var b = sh.getElementById('fbar');
         if (b) b.classList.remove('on');
-        try { getSelection().removeAllRanges(); } catch (e) { }
+        findMark(null);
+        findAt = null;
+        try {
+            getSelection().removeAllRanges();
+            if (findCss) document.adoptedStyleSheets = [].slice.call(document.adoptedStyleSheets).filter(function (x) { return x !== findCss; });
+            sh.getElementById('fin').blur(); // the keyboard is the page's again
+        } catch (e) { }
     }
 
     function updateFindCount(sh) {
@@ -2511,14 +2652,48 @@
         cnt.classList.toggle('none', n === 0);
     }
 
-    function findStep(sh, back) {
-        var q = sh.getElementById('fin').value;
-        if (!q) { updateFindCount(sh); return; }
+    // A match becomes the page's selection, and the keyboard goes where the selection is. So the keyboard is taken back to the find
+    // bar after every step, and since that ends the selection, the match gets a mark of its own (the CSS highlight API: nothing is
+    // added to the page). findAt is where the next step starts from.
+    var findAt = null, findCss = null;
+    function findMark(range) {
+        try {
+            if (!window.Highlight || !window.CSS || !CSS.highlights) return;
+            if (!range) { CSS.highlights.delete('brain-find'); return; }
+            if (!findCss) {
+                findCss = new CSSStyleSheet();
+                findCss.replaceSync('::highlight(brain-find){background-color:#ff9632;color:#000}');
+            }
+            if (document.adoptedStyleSheets.indexOf(findCss) < 0) document.adoptedStyleSheets = [].slice.call(document.adoptedStyleSheets).concat(findCss);
+            CSS.highlights.set('brain-find', new Highlight(range));
+        } catch (e) { }
+    }
+    function findStep(sh, back, typed) {
+        var f = sh.getElementById('fin'), q = f.value, hit = null;
+        findMark(null);
+        if (!q) { findAt = null; updateFindCount(sh); return; }
+        var caret = [f.selectionStart, f.selectionEnd];
         try {
             var s = getSelection();
-            if (s && s.rangeCount) { back ? s.collapseToStart() : s.collapseToEnd(); }
-            window.find(q, false, !!back, true);
+            s.removeAllRanges();
+            if (findAt && findAt.startContainer.isConnected) {
+                s.addRange(findAt);
+                back || typed ? s.collapseToStart() : s.collapseToEnd(); // one more letter: the same match may still be it
+            }
+            for (var i = 0; i < 4 && !hit && window.find(q, false, !!back, true); i++) {
+                var at = s.rangeCount ? s.getRangeAt(0) : null, n = at && at.startContainer;
+                if (n && !at.collapsed && n !== document.documentElement && n.getRootNode() !== sh) hit = at.cloneRange(); // not a word in BrAIn's own bars
+            }
+            if (hit) {
+                findAt = hit;
+                var box = hit.getBoundingClientRect(), el = hit.startContainer.parentElement;
+                if (el && (box.bottom < 60 || box.top > innerHeight - 20)) el.scrollIntoView({ block: 'center' });
+            }
         } catch (e) { }
+        if (findOpen) {
+            try { f.focus({ preventScroll: true }); f.setSelectionRange(caret[0], caret[1]); } catch (e2) { }
+            findMark(hit);
+        }
         updateFindCount(sh);
     }
 
@@ -3221,6 +3396,7 @@
         if (state.pf) html += '<div class="mi" style="--i:' + (mi++) + '" data-c="fly:profiles"><span><i class="pfd" style="--ph:' + (+state.pf.h || 0) + '"></i>Profile: <b>' + esc(state.pf.n) + '</b></span><span class="sc">›</span></div>';
         html += '<div class="mi feat" style="--i:' + (mi++) + '" data-c="personality"><span class="fi">' + SVG.sparkle + '<b>Personality</b></span><span class="sc">NEW</span></div>';
         html += '<div class="mi" style="--i:' + (mi++) + '" data-c="ollama"><span>Ollama agent</span><span class="sc">LOCAL</span></div>';
+        if (hp) html += '<div class="mi" style="--i:' + (mi++) + '" data-c="gethelp"><span>' + hpLabel() + '</span><span class="sc">' + (hpLive() ? 'ON' : '') + '</span></div>';
         html += '<div class="msep"></div>';
         menuSec('Library').forEach(function (it) {
             html += '<div class="mi" style="--i:' + (mi++) + '" data-c="' + it[0] + '"><span>' + it[1] + '</span><span class="sc">' + it[2] + '</span></div>';
@@ -3344,6 +3520,7 @@
         if (c === 'tbcustom') { showTbc(sh); return; }
         if (c === 'history') { send('navigate:about:history'); return; }
         if (c === 'watches') { send('navigate:about:watches'); return; }
+        if (c === 'gethelp') { hpMenu(sh); return; }
         if (c === 'pw') { send('navigate:about:passwords'); return; }
         if (c === 'profnew' || c === 'profmgr') { send('navigate:about:profiles'); return; }
         if (c.indexOf('profopen:') === 0) { if (!state.pf || c.slice(9) !== state.pf.i) send(c); return; }
@@ -3450,7 +3627,7 @@
         ].concat(state.sel.map(function (e) {
             return ['se:' + e.i, 'Search engine: ' + e.n,
                 'default search provider engine ' + e.n.toLowerCase(), e.i === state.se ? '✓' : ''];
-        }));
+        })).concat(hp ? [['gethelp', hpLabel(), 'get help remote support share screen tab control assist teamviewer friend family show point', '']] : []);
     }
 
     // 100 prefix · 80 word start · 60 inside · 30 letters in order · 0 miss
@@ -4540,9 +4717,23 @@
                 else if (dtPicking) setPick(sh, false);
                 else if (dtOpen) toggleDt(sh);
                 else if (findOpen) closeFind(sh);
+                else if (closeOpenMenu(sh)) { e.preventDefault(); e.stopPropagation(); }
                 else if (!editing && state.loading) send('stop');
             }
         }, true);
+    }
+
+    function closeOpenMenu(sh) {
+        var hit = false;
+        ['menu', 'smenu', 'usmenu', 'qcmenu', 'gpop'].forEach(function (id) {
+            var m = sh.getElementById(id);
+            if (m && m.classList.contains('on')) { m.classList.remove('on'); hit = true; }
+        });
+        ['tmenu', 'pmenu'].forEach(function (id) { // the right-click menus are shown by their style
+            var m = sh.getElementById(id);
+            if (m && m.style.display === 'block') { m.style.display = 'none'; hit = true; }
+        });
+        return hit;
     }
 
     function cycleTab(dir) {
@@ -4577,8 +4768,10 @@
     // ---- window controls (chromeless) ----
     var curEl = null; // temporary *{cursor} style while hovering a resize edge
     function edgeCode(x, y) {
+        if (state.w) return 0; // maximized: nothing to resize, and its top edge is where it is double-clicked or dragged off
         var w = window.innerWidth, h = window.innerHeight;
         var l = x < 6, r = x > w - 6, t = y < 6, b = y > h - 6;
+        if (SPLIT && ROLE === 'page' && /Win/.test(navigator.platform)) return 0; // the window has a frame of its own around the pages there
         if (SPLIT) { if (ROLE === 'page') t = false; else if (h <= 60) b = false; }
         if (t) return l ? 13 : r ? 14 : 12;
         if (b) return l ? 16 : r ? 17 : 15;
@@ -4601,7 +4794,7 @@
         var mb = s.getElementById('wmaxb');
         if (mb) { mb.innerHTML = H(state.w ? SVG.wres : SVG.wmax); mb.title = state.w ? 'Restore down' : 'Maximize'; }
         var bar = s.querySelector('.bar');
-        if (bar) { bar.classList.toggle('mtl', state.mtl); bar.classList.toggle('fs', !!state.fs); }
+        if (bar) { bar.classList.toggle('wc', !!state.wc); bar.classList.toggle('mtl', state.mtl); bar.classList.toggle('fs', !!state.fs); }
         paintMem(s);
     }
 
@@ -6543,7 +6736,7 @@
         } else {
             host.style.setProperty('height', '0', 'important');
             host.style.setProperty('pointer-events', 'none', 'important');
-            css.textContent = '.bar,#drops,#tmenu,#menu,#smenu,#usmenu,#qcmenu,#gpop,#fcdlg,#dlp,#pal,#ttip,#agline,#prog,#askcard,#hocard,#updcard,#wtcard{display:none!important}' +
+            css.textContent = '.bar,#drops,#tmenu,#menu,#smenu,#usmenu,#qcmenu,#gpop,#fcdlg,#dlp,#pal,#ttip,#agline,#prog,#askcard,#hocard,#updcard,#wtcard,#hpcard{display:none!important}' +
                 '#ntp{top:0!important}#fbar{top:6px!important}#pwsave,#askcard,#hocard{top:4px!important}#recpill,#reccard{top:8px!important}*{pointer-events:auto}';
         }
         sh.appendChild(css);
@@ -6551,7 +6744,7 @@
 
         var last = '';
         var raf = 0, lowTimer = 0;
-        var ids = ['drops', 'tmenu', 'menu', 'smenu', 'usmenu', 'qcmenu', 'gpop', 'fcdlg', 'dlp', 'pal', 'ttip', 'askcard', 'hocard', 'updcard', 'wtcard'];
+        var ids = ['drops', 'tmenu', 'menu', 'smenu', 'usmenu', 'qcmenu', 'gpop', 'fcdlg', 'dlp', 'pal', 'ttip', 'askcard', 'hocard', 'updcard', 'wtcard', 'hpcard'];
         var check = function () {
             raf = 0;
             var s = sh0(); if (!s) return;
@@ -6565,7 +6758,7 @@
                 // or more. Closed ones are display:none / visibility:hidden.
                 if (cs.display === 'none' || cs.visibility === 'hidden') continue;
                 if (ids[i] === 'ttip') { if (el.classList.contains('on')) tip = true; continue; }
-                if (ids[i] === 'wtcard') { wt = true; continue; } // the change card: taller than an ask card, shorter than a menu
+                if (ids[i] === 'wtcard' || ids[i] === 'hpcard') { wt = true; continue; } // the change card: taller than an ask card, shorter than a menu
                 if (ids[i] === 'askcard' || ids[i] === 'hocard' || ids[i] === 'updcard') {
                     var ra = el.getBoundingClientRect();
                     if (ra.width > 0 && ra.height > 0) { ask = true; if (ids[i] === 'askcard' && el.querySelector('.fl')) tallAsk = true; } // the upload question lists folders: taller than a plain card
@@ -6651,6 +6844,7 @@
             // Tool capsule: one glass pill, one sliding highlight that follows
             // the pointer, tooltips with the shortcut. The orb opens the palette.
             '<button class="gpill" id="gpill" aria-haspopup="dialog" title="Ghost mode is on — click for options">' + SVG.ghost + '<span>Ghost</span><i class="gst" id="gst"></i></button>' +
+            '<span class="hppill" id="hppill"></span>' +
             '<button class="fcpill" id="fcpill" aria-label="Full control is on">' + SVG.warn + '<span id="fcleft"></span></button>' +
             // labelled entry to the built-in agent (the Ollama side panel); its dot pulses while any agent works
             // which profile this window is: shown once there is more than one (Profiles)
@@ -6739,7 +6933,7 @@
     // frame. Rather than touching every place that hides one, each is watched: while it
     // shows we keep a copy, and the moment it hides that copy fades out in its place (an
     // inert sibling, so it sits exactly where the original was). Gone in ~150ms.
-    var EXITS = { drops: 1, tmenu: 1, pmenu: 1, pwfill: 1, pwsave: 1, askcard: 1, hocard: 1, updcard: 1, pal: 'fade', fbar: 1,
+    var EXITS = { drops: 1, tmenu: 1, pmenu: 1, pwfill: 1, pwsave: 1, askcard: 1, hocard: 1, hpcard: 1, updcard: 1, pal: 'fade', fbar: 1,
         recpill: 1, reccard: 1, rwbar: 'up', rwmenu: 1, rwres: 1, rwmsg: 1, ntp: 'fade' };
     function reducedMotion() { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } }
     function wireExits(sh) {
@@ -7029,6 +7223,35 @@
             '#hocard button{border:0;cursor:pointer;border-radius:9px;padding:7px 12px;font:600 12px system-ui,sans-serif;transition:all .12s}' +
             '#hocard .st{background:rgba(255,255,255,.07);color:#e1ddd9}#hocard .st:hover{background:rgba(255,255,255,.13)}' +
             '#hocard .ok{background:#6edcaa;color:#120f0d}#hocard .ok:hover{background:#8ae8bc}' +
+            // ---- get help ----
+            '#hpcard{position:fixed;top:48px;right:14px;display:none;z-index:34;flex-direction:column;gap:10px;' +
+            'background:rgba(20,28,27,.98);border:1px solid rgba(53,208,186,.42);border-radius:14px;padding:13px 14px;width:360px;max-width:calc(100vw - 40px);box-sizing:border-box;' +
+            'box-shadow:0 14px 40px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.06);font:12.5px/1.45 system-ui,sans-serif;color:#c9d2d0;' +
+            'transform-origin:top right;animation:pop .18s cubic-bezier(.16,1,.3,1)}' +
+            '#hpcard .top{display:flex;align-items:flex-start;gap:11px}' +
+            '#hpcard .k{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;flex:none;background:rgba(53,208,186,.16);color:#35d0ba}' +
+            '#hpcard .k svg{width:16px;height:16px}' +
+            '#hpcard .qt{min-width:0;flex:1;overflow-wrap:anywhere}#hpcard .qt b{color:#fff;font-weight:600}' +
+            '#hpcard .qt .h{display:block;font-size:13.5px;line-height:26px;margin-bottom:1px}' +
+            '#hpcard .x{flex:none;width:24px;height:24px;margin:-2px -5px 0 0;padding:0;border-radius:7px;background:none;color:#8f9a97;font:17px/24px system-ui,sans-serif}#hpcard .x:hover{background:rgba(255,255,255,.08);color:#fff}' +
+            '#hpcard .lk{padding:8px 11px;border-radius:9px;background:rgba(255,255,255,.06);color:#a8e9de;font:12px/1.3 ui-monospace,Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}' +
+            '#hpcard .cd{font:700 30px/1.1 system-ui,sans-serif;letter-spacing:3px;color:#fff;text-align:center;font-variant-numeric:tabular-nums}' +
+            '#hpcard .more{color:#93a09d;font-size:11.5px}#hpcard .more i{font-style:normal;color:#c9d2d0;font-variant-numeric:tabular-nums}' +
+            '#hpcard .warn{padding:8px 11px;border-radius:9px;background:rgba(255,190,90,.12);color:#f3cf9a;font-size:12px}#hpcard .warn b{color:#ffe2b8}' +
+            '#hpcard .btns{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}' +
+            '#hpcard button{border:0;cursor:pointer;border-radius:9px;padding:7px 12px;font:600 12px system-ui,sans-serif;transition:background .12s,color .12s}' +
+            '#hpcard .st{background:rgba(255,255,255,.07);color:#dfe6e4}#hpcard .st:hover{background:rgba(255,255,255,.13)}' +
+            '#hpcard .no{background:rgba(255,107,122,.16);color:#ff8b98}#hpcard .no:hover{background:rgba(255,107,122,.28)}' +
+            '#hpcard .ok{background:#35d0ba;color:#08211d}#hpcard .ok:hover{background:#5fe0cd}' +
+            '#hpcard button:focus-visible,.hppill button:focus-visible{outline:2px solid #fff;outline-offset:1px}' +
+            '.hppill{display:none;flex:none;align-items:center;height:24px;border-radius:999px;background:rgba(53,208,186,.15);box-shadow:inset 0 0 0 1px rgba(53,208,186,.45);color:#7fe3d4;font:600 11px var(--font);white-space:nowrap;overflow:hidden}' +
+            '.hppill.on{display:inline-flex}.hppill button{border:0;background:none;color:inherit;font:inherit;height:24px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:0 9px}' +
+            '.hppill button:hover{background:rgba(53,208,186,.2);color:#fff}.hppill svg{width:13px;height:13px;flex:none}' +
+            '.hppill .n{max-width:84px;overflow:hidden;text-overflow:ellipsis;color:#fff}.hppill .w{font-variant-numeric:tabular-nums}.hppill .w:empty{display:none}' +
+            '.hppill .s{border-left:1px solid rgba(53,208,186,.4)!important;color:#ff9aa4!important}.hppill .s:hover{background:rgba(255,107,122,.28)!important;color:#fff!important}' +
+            '.hppill.hp-ctl{background:rgba(255,178,62,.2);box-shadow:inset 0 0 0 1px rgba(255,178,62,.6);color:#ffcf87}.hppill.hp-ctl .s{border-left-color:rgba(255,178,62,.5)!important}' +
+            '.hppill.hp-off{opacity:.75}' +
+            '@media (max-width:760px){.hppill .n,.hppill.on .m .w:not(#hptime){display:none}}' +
             // update card: under the agent cards (they need an answer), over the page
             '#updcard{position:fixed;top:48px;right:14px;display:none;z-index:30;flex-direction:column;gap:10px;' +
             'background:rgba(31,28,25,.97);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);' +
@@ -7876,6 +8099,8 @@
             // bar's top/right/bottom edges so the close button sits in the
             // exact corner like the native chrome did.
             '.wctrl{display:none;flex:none;align-self:stretch;margin-right:-12px;margin-left:2px}' +
+            // a narrow window: what the menu also has makes room, so minimize / maximize / close always stay in the window
+            '@media (max-width:900px){.bar.wc #orb,.bar.wc #pip,.bar.wc #ghb,.bar.wc #rwb{display:none!important}}' +
             '.wb{width:46px;display:grid;place-items:center;border:0;align-self:stretch;' +
             'background:transparent;color:#cdc6c0;cursor:pointer;transition:background .12s,color .12s}' +
             '.wb:hover{background:rgba(255,255,255,.1);color:#fff}' +
@@ -8029,7 +8254,7 @@
             '<div id="pwfill"></div>' +
             '<div id="pwsave"></div>' +
             '<div id="askcard"></div>' +
-            '<div id="hocard"></div>' +
+            '<div id="hocard"></div><div id="hpcard" role="alertdialog" aria-label="Get help"></div>' +
             '<div id="updcard"></div>' +
             '<div id="wtcard"></div><div id="wtfx"></div>' +
             '<div id="recpill"></div><div id="reccard"></div>' +
@@ -8147,8 +8372,19 @@
         bar.addEventListener('mousedown', function (e) {
             if (!barDragOk(e)) return;
             e.preventDefault();
+            // Windows takes the press over while a window is dragged: no double click ever arrives, and one on a maximized window would
+            // count as dragging it to the top of the screen, which maximizes it again. So there the drag starts when the mouse moves.
+            if (/Win/.test(navigator.platform)) { dragFrom = [e.screenX, e.screenY]; return; }
             send('wdrag');
         });
+        var dragFrom = null;
+        rawOn(window, 'mousemove', function (e) {
+            if (!dragFrom) return;
+            if (!(e.buttons & 1)) { dragFrom = null; return; }
+            if (Math.abs(e.screenX - dragFrom[0]) + Math.abs(e.screenY - dragFrom[1]) < 4) return;
+            dragFrom = null;
+            send('wdrag');
+        }, true);
         bar.addEventListener('dblclick', function (e) {
             if (!(state.wc || state.mtl) || !barDragOk(e)) return;
             send('wmax');
@@ -8510,6 +8746,7 @@
         wireUs(sh);
         wireQc(sh);
         wireFc(sh);
+        if (ROLE === 'bar') wireHp(sh);
 
         var dlB = sh.getElementById('dlbtn');
         ['mousedown', 'click'].forEach(function (ev) {
@@ -8542,7 +8779,7 @@
         wireExits(sh);
 
         var fin = sh.getElementById('fin');
-        fin.addEventListener('input', function () { findStep(sh, false); });
+        fin.addEventListener('input', function () { findStep(sh, false, true); });
         fin.addEventListener('keydown', function (e) {
             e.stopPropagation();
             if (e.key === 'Enter') { e.preventDefault(); findStep(sh, e.shiftKey); }
@@ -8881,6 +9118,8 @@
                         onRec(sh, j.rec, j.done);
                     } else if (j && j.b === 49) {
                         onHandoff(sh, j.ho);
+                    } else if (j && j.b === 130) {
+                        onHelp(sh, j.hp);
                     } else if (j && j.b === 47) {
                         onBelt(sh, j.belt);
                     } else if (j && j.b === 40) {

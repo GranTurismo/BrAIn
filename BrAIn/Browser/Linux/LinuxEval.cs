@@ -22,11 +22,21 @@ internal static unsafe class LinuxEval
     {
         var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (view == IntPtr.Zero || !Available) { tcs.SetResult(null); return tcs.Task; }
+        if (world is not null) Keep(world);
         var id = (nint)Interlocked.Increment(ref _next);
         Pending[id] = tcs;
         WebKit.webkit_web_view_evaluate_javascript(view, js, -1, world, null, IntPtr.Zero,
             (IntPtr)(delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, void>)&Done, id);
         return tcs.Task;
+    }
+
+    private static readonly Dictionary<string, IntPtr> Worlds = new();
+
+    /// <summary>A named world, with everything scripts left in it, only lasts as long as something refers to it: without this each call
+    /// would find an empty one. A script object for the world is such a reference; it is never added to a page.</summary>
+    private static void Keep(string world)
+    {
+        if (!Worlds.ContainsKey(world)) Worlds[world] = WebKit.webkit_user_script_new_for_world("0", WebKit.InjectTopFrame, WebKit.AtDocumentStart, world, IntPtr.Zero, IntPtr.Zero);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]

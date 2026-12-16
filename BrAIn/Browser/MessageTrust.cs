@@ -15,8 +15,8 @@ namespace BrAIn.Browser;
 ///     seatbelt commands must come from the separate toolbar view when there is one (no web page runs there).
 ///  4. EFFECTS: whatever a command does host-side is limited to what a page could do itself (DevTools' edit-and-resend: the inspected site only,
 ///     never a local-network address; cookies: the inspected site's, HttpOnly values hidden).
-/// Windows and the non-split modes keep the toolbar INSIDE the page, so layers 1 and 2 cannot separate the page from the toolbar there: only
-/// layer 4 applies. That is the architectural gap to close (a toolbar view of its own, as on macOS and Linux).
+/// The non-split modes (--no-split; Windows when a toolbar view can't be made) keep the toolbar INSIDE the page, so layers 1 and 2 cannot
+/// separate the page from the toolbar there: only layer 4 applies.
 /// </summary>
 internal static class MessageTrust
 {
@@ -36,7 +36,8 @@ internal static class MessageTrust
         "usget", "ussave", "usdel", "ustoggle", "usrun", "ustest", "usexclude", "usclrerr",
     };
 
-    private static readonly HashSet<string> BarOnly = new(StringComparer.Ordinal) { "askok", "beltmode", "uploadreset", "agcancel", "handoff", "olside", "updateapply", "updatecancel", "ghostlogins", "apilearn", "qcset", "qcreset", "qcpop", "permforget", "fullctl" };
+    private static readonly HashSet<string> BarOnly = new(StringComparer.Ordinal) { "askok", "beltmode", "uploadreset", "agcancel", "handoff", "olside", "updateapply", "updatecancel", "ghostlogins", "apilearn", "qcset", "qcreset", "qcpop", "permforget", "fullctl", 
+        "hpstart", "hpcopy", "hpallow", "hpdeny", "hpgive", "hpkeep", "hptake", "hptab", "hpstop", "hpcur" };
 
     // The toolbar and BrAIn's own pages: history search (the new-tab search box), opening a profile, and the settings and
     // downloads commands a web page has no business sending (search engine, toolbar layout, agent pause, site-script mute,
@@ -78,9 +79,13 @@ internal static class MessageTrust
         "flowapprove", "apiapprove", "ustoggle", "pwreveal", "pwcopy", "pwdel",
     };
 
+    /// <summary>...and these even from the toolbar's own view: making a help link, letting someone in, giving them control, taking them
+    /// to another tab. Stopping never needs anything.</summary>
+    private static readonly HashSet<string> PersonOnlyFromBar = new(StringComparer.Ordinal) { "hpstart", "hpallow", "hpgive", "hptab" };
+
     public static bool NeedsPerson(string verb, string arg, bool fromBar, bool fromInternal)
     {
-        if (fromBar) return false;
+        if (fromBar) return PersonOnlyFromBar.Contains(verb);
         if (!fromInternal) return PersonOnlyFromPage.Contains(verb);
         if (verb == "ustoggle") return arg.EndsWith(":1", StringComparison.Ordinal); // switching a script OFF is anyone's call
         // Saving a site script turned on ("Approve & turn on", Save on a script that is on, installing a template) puts code on

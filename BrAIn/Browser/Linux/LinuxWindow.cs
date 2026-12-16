@@ -321,10 +321,13 @@ internal static unsafe partial class LinuxWindow
         return 1;
     }
 
+    /// <summary>The card's margins as they are right now.</summary>
+    internal static int CardInset { get; private set; }
+
     /// <summary>The page card's margins (sides, bottom, gap to the side panel); off in fullscreen and without a toolbar.</summary>
     private static void SetCardMargins(bool on)
     {
-        var m = on ? PageInset : 0;
+        var m = CardInset = on ? PageInset : 0;
         Gtk.gtk_widget_set_margin_start(_row, m);
         Gtk.gtk_widget_set_margin_end(_row, m);
         Gtk.gtk_widget_set_margin_bottom(_row, m);

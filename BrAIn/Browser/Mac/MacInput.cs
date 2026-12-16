@@ -61,7 +61,7 @@ internal static partial class MacInput
 
     /// <summary>Click at a point of the page: moves over it, then press and release.
     /// <paramref name="clickCount"/> = 2 performs a double click. Main-thread only.</summary>
-    public static void Click(IntPtr nsWindow, IntPtr view, double x, double y, int button = 0, int clickCount = 1)
+    public static void Click(IntPtr nsWindow, IntPtr view, double x, double y, int button = 0, int clickCount = 1, int from = 1)
     {
         if (view == IntPtr.Zero) return;
         var win = ObjC.Send(view, ObjC.Sel("window")); if (win == IntPtr.Zero) win = nsWindow; if (win == IntPtr.Zero) return;
@@ -76,7 +76,7 @@ internal static partial class MacInput
         Send(target, "mouseMoved:", NewEvent(win, wp, Moved, 0));
         // like a press, the page takes the keyboard (the window is not raised and the app is not activated)
         ObjC.Send(win, ObjC.Sel("makeFirstResponder:"), target);
-        for (var n = 1; n <= Math.Clamp(clickCount, 1, 2); n++)
+        for (var n = Math.Max(1, from); n <= Math.Clamp(clickCount, 1, 2); n++)
         {
             Send(target, downSel, NewEvent(win, wp, down, n));
             Send(target, upSel, NewEvent(win, wp, up, n));

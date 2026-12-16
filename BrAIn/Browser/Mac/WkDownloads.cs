@@ -98,6 +98,10 @@ internal static partial class WkDownloads
     {
         _ctl = ctl;
         _mgr = ctl.Downloads;
+#if BRAIN_TEST // the test window is behind whatever the person at this Mac is doing: let the page draw all the same
+        if (ObjC.SendBool(webview, ObjC.Sel("respondsToSelector:"), ObjC.Sel("_setWindowOcclusionDetectionEnabled:")) != 0)
+            ObjC.Send(webview, ObjC.Sel("_setWindowOcclusionDetectionEnabled:"), IntPtr.Zero);
+#endif
 
         // The shared WKDownloadDelegate object (weak property — keep rooted).
         if (_dlDelegate == IntPtr.Zero)
@@ -216,12 +220,67 @@ internal static partial class WkDownloads
         }
         catch { }
 
+        if (download && _ctl?.HelpBlocksDownload(wv) == true) // a helper is in control of this tab: nothing gets onto the computer
+        {
+            CallBlock(handler, 0); // 0 = Cancel
+            _ctl.HelpStoppedDownload();
+            return;
+        }
         if (!download && _origDecResp != IntPtr.Zero)
         {
             Marshal.GetDelegateForFunctionPointer<DecRespImp>(_origDecResp)(self, sel, wv, resp, handler);
             return;
         }
         CallBlock(handler, download ? 2 : 1); // 2 = Download, 1 = Allow
+    }
+
+    // ------------------------------------------------ links to other apps, once a helper has been in control
+
+    private static readonly IntPtr _selDecAct = ObjC.Sel("webView:decidePolicyForNavigationAction:decisionHandler:");
+    private static readonly DecRespImp _decAct = OnDecideAction;
+    private static readonly HashSet<IntPtr> _guarded = new();
+
+    /// <summary>WebKit hands addresses it can't load (mailto:, zoommtg:, a remote-control program's) to the app they belong to, without
+    /// asking. With this the view asks here first. Only views that were under a helper's control, and those opened later, go this way;
+    /// the answers are the ones WebKit gives by itself, except for what came of the helper's actions. Main thread.</summary>
+    internal static void GuardApps(IntPtr view)
+    {
+        var cur = ObjC.Send(view, ObjC.Sel("navigationDelegate"));
+        if (cur == IntPtr.Zero) return;
+        var cls = ObjC.Send(cur, ObjC.Sel("class"));
+        lock (_guarded)
+            if (_guarded.Add(cls)) AddOrGet(cls, _selDecAct, Marshal.GetFunctionPointerForDelegate(_decAct), "v@:@@@?");
+        ObjC.Send(view, ObjC.Sel("setNavigationDelegate:"), cur); // WebKit looks at what a delegate answers only when it is set
+    }
+
+    private static void OnDecideAction(IntPtr self, IntPtr sel, IntPtr wv, IntPtr action, IntPtr handler)
+    {
+        nint answer = 1; // allow
+        try
+        {
+            if (ObjC.Send(action, ObjC.Sel("targetFrame")) != IntPtr.Zero) // none: a new window, decided in WkPopup
+            {
+                var req = ObjC.Send(action, ObjC.Sel("request"));
+                var url = req == IntPtr.Zero ? IntPtr.Zero : ObjC.Send(req, ObjC.Sel("URL"));
+                var scheme = (url == IntPtr.Zero ? "" : ObjC.NsStringToString(ObjC.Send(url, ObjC.Sel("scheme"))) ?? "").ToLowerInvariant();
+                var loads = scheme is "" or "http" or "https" or "about" or "blob" or "data" or "javascript" or "file"
+                            || ObjC.SendBool(ObjC.GetClass("NSURLConnection"), ObjC.Sel("canHandleRequest:"), req) != 0
+                            || ObjC.Send(ObjC.Send(wv, ObjC.Sel("configuration")), ObjC.Sel("urlSchemeHandlerForURLScheme:"), ObjC.NsString(scheme)) != IntPtr.Zero;
+                if (loads) answer = BoolProp(action, "shouldPerformDownload") ? 2 : 1;
+                else
+                {
+                    answer = 0;
+                    if (_ctl?.HelpBlocksApp() == true) _ctl.HelpStoppedApp();
+#if BRAIN_TEST
+                    else BrowserController.Log("test: would open another app for " + scheme);
+#else
+                    else ObjC.Send(ObjC.Send(ObjC.GetClass("NSWorkspace"), ObjC.Sel("sharedWorkspace")), ObjC.Sel("openURL:"), url);
+#endif
+                }
+            }
+        }
+        catch { }
+        CallBlock(handler, answer);
     }
 
     /// <summary>NSURLResponse.MIMEType of a WKNavigationResponse, or null.</summary>
@@ -353,6 +412,17 @@ internal static partial class WkDownloads
 
     private static void OnDecideDestination(IntPtr self, IntPtr sel, IntPtr dl, IntPtr resp, IntPtr name, IntPtr handler)
     {
+        try
+        {
+            // the other ways a page starts a download (a link marked "download", a blob) end here: no destination cancels it
+            if (_ctl is { } ctl && ctl.HelpBlocksDownload(ObjC.Send(dl, ObjC.Sel("webView"))))
+            {
+                CallBlockUrl(handler, IntPtr.Zero);
+                ctl.HelpStoppedDownload();
+                return;
+            }
+        }
+        catch { }
         try
         {
             var suggested = ObjC.NsStringToString(name);

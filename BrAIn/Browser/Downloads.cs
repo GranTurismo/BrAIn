@@ -3,8 +3,8 @@ using System.Diagnostics;
 namespace BrAIn.Browser;
 
 /// <summary>
-/// Browser-wide download registry. Engine glue (WKDownload on macOS, CDP
-/// Browser/Page download events on Windows) funnels lifecycle into here;
+/// Browser-wide download registry. Engine glue (WKDownload on macOS, WebKitGTK's
+/// downloads, WebView2's on Windows) funnels lifecycle into here;
 /// the controller pushes snapshots to the toolbar as {b:20} messages.
 /// Files always land in the user's Downloads folder with a uniquified name —
 /// no save dialog, like Chrome's default.
@@ -25,6 +25,7 @@ public sealed class Downloads
         // Engine handles (only one is ever set)
         internal IntPtr Wk;            // WKDownload pointer, macOS
         internal string? CdpGuid;      // download guid, CDP
+        internal Action? Stop;         // ends the transfer, WebView2 (any thread)
     }
 
     private readonly List<Item> _items = new();
@@ -62,7 +63,7 @@ public sealed class Downloads
     {
         var name = Sanitize(suggested);
         if (name.Length == 0) name = NameFromUrl(it.Url);
-        var path = Unique(Path.Combine(Dir, name));
+        var path = Unique(Path.Combine(Dir, name), it);
         it.Name = Path.GetFileName(path);
         it.Path = path;
         return path;
@@ -115,6 +116,7 @@ public sealed class Downloads
             Mac.WkDownloads.CancelDownload(it.Wk);
         else if (it.Wk != IntPtr.Zero && OperatingSystem.IsLinux())
             Linux.LinuxDownloads.CancelDownload(it.Wk);
+        else if (it.Stop is { } stop) stop();
         else if (it.CdpGuid is not null && EngineCancel is not null)
             _ = EngineCancel(it);
         it.State = 3;
@@ -227,16 +229,18 @@ public sealed class Downloads
         return "download";
     }
 
-    private static string Unique(string path)
+    private string Unique(string path, Item self)
     {
-        if (!File.Exists(path)) return path;
+        // a running download may not have made its file yet
+        bool Taken(string p) { lock (_lock) return File.Exists(p) || _items.Any(i => i != self && i.State == 0 && string.Equals(i.Path, p, StringComparison.OrdinalIgnoreCase)); }
+        if (!Taken(path)) return path;
         var dir = Path.GetDirectoryName(path)!;
         var name = Path.GetFileNameWithoutExtension(path);
         var ext = Path.GetExtension(path);
         for (var i = 1; i < 1000; i++)
         {
             var p = Path.Combine(dir, $"{name} ({i}){ext}");
-            if (!File.Exists(p)) return p;
+            if (!Taken(p)) return p;
         }
         return path;
     }

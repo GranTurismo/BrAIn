@@ -6,8 +6,10 @@ Static product page. **No build step and no dependencies** — plain HTML/CSS/JS
 index.html            the page
 changelog.html        every release, generated from CHANGELOG.md by tools/changelog.py (search, filters, version rail)
 assets/changelog.js   the changelog page's script
+help/                 the page a "Get help" link opens (the helper's side): its own files, strict CSP, nothing from elsewhere.
+                      help/link.js must match BrAIn/Browser/Help/HelpCrypto.cs; /help/ws is proxied to the relay (relay/, see nginx.conf)
 assets/style.css      styles — the app's palette (theme.css): warm near-black, glass panels, ember accent
-assets/app.js         aurora shader, demos (rewind / agent / tabs / shortcuts), chart, live download cards
+assets/app.js         aurora shader, demos (rewind / get help / agent / connect / tabs / shortcuts), chart, live download cards
 assets/og.png         social-card image (2400×1260 screenshot of the hero)
 assets/logo.png       128 px app icon for the nav, loader and footer
 assets/favicon.png    64 px app icon · apple-touch-icon.png: 180 px, full-bleed (iOS rounds it)

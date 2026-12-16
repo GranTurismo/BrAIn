@@ -2,6 +2,48 @@
 
 All notable changes to BrAIn. Releases and installers: https://github.com/GranTurismo/BrAIn/releases
 
+## 1.17.0 — 2026-12-16
+
+**Scope:** **every platform** (macOS, Windows, Linux), except where a line names one. Windows was tested on Windows 11 in a
+virtual machine.
+
+### Added
+- **Get help.** Stuck on a page? ⋮ → **Get help from someone…** makes a link for someone you trust. It opens in any
+  browser, on a phone too, with nothing to install:
+  - They see the tab you're on and point at things; their pointer, with their name, is on your page. If that isn't
+    enough, **Give control** lets them click and type. **Stop** is in the toolbar the whole time.
+  - You let them in: a card shows their name and a four-digit number to compare. The link works once, for ten minutes.
+  - Password, card, code and account-number fields and frames from other sites are cut out of the picture before it
+    leaves your computer. Your other tabs, history and files are never shown.
+  - Control is for one site and isn't offered on bank and payment pages. Paying, deleting, sending and changing an
+    account's protection wait for your own click; downloads and choosing files are off.
+  - Encrypted end to end: the relay both sides meet at can't read anything. BrAIn connects to it only when you press
+    *Get help*. No web page and no AI agent can start a session or say yes for you.
+- **You can see where the agent acts.** An "AI" pointer glides to the spot before an agent clicks, types or hovers on
+  the page in front of you, and fades afterwards. Websites can't see it and it isn't in the agent's screenshots.
+
+### Changed
+- **Windows: the toolbar is separate from the page**, as on macOS and Linux. Websites no longer run in the same page as
+  BrAIn's buttons, so they can't press them or cover them, and the page sits below the toolbar instead of behind it. The
+  Agent panel opens beside the page instead of over it.
+- Windows: on a screen set to 150 or 200 % the window opens at a useful size instead of a very small one.
+
+### Fixed
+- **Find in page** took only the first letter: the first match took the keyboard away from the find bar. Now the whole
+  word arrives and the match you're at is marked in orange.
+- An agent's clicks landed beside their target when the page was zoomed in or out.
+- Esc closes the right-click menus.
+- The address field on the new tab page is empty again, instead of saying "newtab" and "Not secure".
+- **Windows:** History, Passwords, Profiles and Flows stayed empty since 1.15.0.
+- Windows: pages that set no background colour were black text on a dark background. They are white now, as in other
+  browsers.
+- Windows: pressing Alt stopped the page, and every AI tool with it, until the next click or Esc.
+- Windows: the first F11 did nothing, and full screen left white strips at the edges. A video's full-screen button only
+  filled the window. Both fill the screen now, and leaving brings back the same window.
+- Windows: maximizing stops at the taskbar, and double-clicking the toolbar maximizes and restores.
+- Windows: the address of a link under the mouse was shown twice, one over the other.
+- Linux: the page jumped 8 pixels to the left behind an open menu or card.
+
 ## 1.16.1 — 2026-12-16
 
 **Scope:** every platform gets 1.16.1. **macOS and Linux:** the fix below. **Windows:** only the version number; there an

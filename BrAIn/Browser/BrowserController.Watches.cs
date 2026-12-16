@@ -170,24 +170,29 @@ public sealed partial class BrowserController
         }
         try
         {
-            InvokeOnUi(() =>
-            {
-                if (AppActive()) return;
-                if (OperatingSystem.IsMacOS())
-                {
-                    // one bounce of the Dock icon (NSInformationalRequest): not the repeating critical kind
-                    var app = Mac.ObjC.Send(Mac.ObjC.GetClass("NSApplication"), Mac.ObjC.Sel("sharedApplication"));
-                    if (app != IntPtr.Zero) Mac.ObjC.SendNInt(app, Mac.ObjC.Sel("requestUserAttention:"), 10);
-                }
-                else if (OperatingSystem.IsLinux() && Linux.LinuxWindow.Window != IntPtr.Zero)
-                {
-                    Linux.Gtk.gtk_window_set_urgency_hint(Linux.LinuxWindow.Window, 1);
-                    _watchAttention = true;
-                }
-            });
+            InvokeOnUi(AskAttention);
         }
         catch { }
         FlushWatchCards();
+    }
+
+    /// <summary>Something waits for the person: one bounce of the Dock icon (Linux: the window asks for attention). Nothing when
+    /// BrAIn is in front already. Main thread.</summary>
+    private void AskAttention()
+    {
+        if (AppActive()) return;
+        if (OperatingSystem.IsMacOS())
+        {
+            // one bounce of the Dock icon (NSInformationalRequest): not the repeating critical kind
+            var app = Mac.ObjC.Send(Mac.ObjC.GetClass("NSApplication"), Mac.ObjC.Sel("sharedApplication"));
+            if (app != IntPtr.Zero) Mac.ObjC.SendNInt(app, Mac.ObjC.Sel("requestUserAttention:"), 10);
+        }
+        else if (OperatingSystem.IsLinux() && Linux.LinuxWindow.Window != IntPtr.Zero)
+        {
+            Linux.Gtk.gtk_window_set_urgency_hint(Linux.LinuxWindow.Window, 1);
+            _watchAttention = true;
+        }
+        else if (OperatingSystem.IsWindows() && _mainWindow is { } w) Native.Win32.Flash(w.WindowHandle); // until the window is looked at
     }
 
     /// <summary>Is BrAIn the app in front? (main thread)</summary>
@@ -202,13 +207,14 @@ public sealed partial class BrowserController
             }
             if (OperatingSystem.IsLinux())
                 return Linux.LinuxWindow.Window == IntPtr.Zero || Linux.Gtk.gtk_window_is_active(Linux.LinuxWindow.Window) != 0;
+            if (OperatingSystem.IsWindows()) return UserInput.InFront;
         }
         catch { }
         return true;
     }
 
-    /// <summary>Shows the waiting change cards once BrAIn is in front. The card lives in the toolbar's own view: without one (Windows,
-    /// --no-split) there is no card, and about:watches and the menu's count tell it instead.</summary>
+    /// <summary>Shows the waiting change cards once BrAIn is in front. The card lives in the toolbar's own view: without one
+    /// (--no-split) there is no card, and about:watches and the menu's count tell it instead.</summary>
     private void FlushWatchCards()
     {
         lock (_watchCards) if (_watchCards.Count == 0) return;

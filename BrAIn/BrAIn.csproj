@@ -13,7 +13,7 @@
     <AssemblyName>BrAIn</AssemblyName>
     <!-- The updater compares this against the latest GitHub release tag — bump it
          together with scripts/make-dist.sh's version argument. -->
-    <Version>1.16.1</Version>
+    <Version>1.17.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
     <!-- macOS bundle settings are applied when publishing for osx-* RIDs -->
@@ -37,6 +37,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\brain.js" LogicalName="BrAIn.Assets.brain.js" />
+    <EmbeddedResource Include="Assets\agent-cursor.png" LogicalName="BrAIn.Assets.agent-cursor.png" />
+    <EmbeddedResource Include="Assets\help-page.js" LogicalName="BrAIn.Assets.help-page.js" />
     <EmbeddedResource Include="Assets\netrec.js" LogicalName="BrAIn.Assets.netrec.js" />
     <EmbeddedResource Include="Assets\theme.css" LogicalName="BrAIn.Assets.theme.css" />
     <EmbeddedResource Include="Assets\newtab.html" LogicalName="BrAIn.Assets.newtab.html" />

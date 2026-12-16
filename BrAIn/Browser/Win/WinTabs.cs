@@ -24,8 +24,9 @@ internal sealed class WinTabs
     {
         public Guid TabId;
         public string Marker = "";
+        public readonly string Token = ViewAuth.NewToken();
         public bool FromSpare;
-        public Size LastSize;
+        public Rectangle LastBounds;
         public CoreWebView2Controller Controller = null!;
         public CoreWebView2 Core = null!;
         public volatile bool Visible;
@@ -38,21 +39,58 @@ internal sealed class WinTabs
         public IntPtr Hwnd;   // the controller's top-level child window of the main window
         public CancellationTokenSource? SuspendCts;
         public TaskCompletionSource? NavDone;
+        public string? MainFrame;   // the main document's DevTools id (WinHelp)
     }
 
     internal sealed record EnvConfig(string Folder, string Args, int Port);
 
-    // Same shim Photino injects: chrome.js / brain.js talk through window.external.
-    private const string Shim =
-        "window.external = { sendMessage: function(message) { window.chrome.webview.postMessage(message); }, " +
-        "receiveMessage: function(callback) { window.chrome.webview.addEventListener('message', function(e) { callback(e.data); }); } };";
+    /// <summary>How the address of a document BrAIn rendered itself starts (NavigateToString). No web page can get a tab to such an address.</summary>
+    internal const string OwnDocument = "data:text/html;charset=utf-8;base64,";
+    private const string EmptyTab = "data:text/html;charset=utf-8,%3Ctitle%3E";
+
+    /// <summary>The bridge between BrAIn's own scripts and the host, the same as on macOS (see WkTabs.ShimFor): what chrome.js and brain.js
+    /// send carries this view's secret (ViewAuth), and BrAIn's own pages add the per-launch mark. Page scripts get neither: the handle the
+    /// two libraries pick up while they start is gone before any page script runs, and window.external only passes on what is harmless.</summary>
+    internal static string ShimFor(string token) =>
+        "(function(){if(window.top!==window||window.__brainShim)return;var T='" + token + "',S=String,apply=Reflect.apply,H=null,P=null,A=null;" +
+        "try{H=window.chrome.webview;P=H.postMessage;A=H.addEventListener}catch(e){}" +
+        "function raw(s){if(P){try{apply(P,H,[s])}catch(e){}}}" +
+        "var internal=false;try{internal=location.href==='about:blank'&&!window.opener||location.href.indexOf('" + OwnDocument + "')===0}catch(e){}" +
+        "function recv(f){if(A)try{apply(A,H,['message',function(e){f(e.data)}])}catch(e){}}" +
+        "function send(m){var k='';if(internal){try{var x=window.__brainInt;if(typeof x==='string'&&x.length===32)k='#'+x+'|'}catch(e){}}raw(T+'|'+k+S(m))}" +
+        "function reply(m){m=S(m);if(m.indexOf('{\"b\":1,')===0||m.indexOf('{\"b\": 1,')===0||m.indexOf('brain:usran:')===0||m.indexOf('brain:usrerr:')===0)raw(m)}" +
+        "try{Object.defineProperty(window,'__brainCap',{value:{send:send,recv:recv},writable:true,configurable:true,enumerable:false})}catch(e){}" +
+        "window.external=internal?{sendMessage:send,receiveMessage:recv}:{sendMessage:reply,receiveMessage:function(){}};" +
+        "Object.defineProperty(window,'__brainShim',{value:1,writable:false,configurable:false,enumerable:false});" +
+        "})();\n";
 
     private readonly Action<Action> _ui;
     private readonly Func<IntPtr> _hwnd;
     private readonly bool _grantPermissions;
-    private readonly ConcurrentDictionary<Guid, View> _views = new();
+    private readonly ConcurrentDictionary<Guid, View> _views = _live;
+    private static readonly ConcurrentDictionary<Guid, View> _live = new(); // one set of tabs per process
     private readonly SemaphoreSlim _createLock = new(1, 1);   // one controller at a time: its HWND is found by diffing the children
     private CoreWebView2Environment? _env;
+    internal CoreWebView2Environment? Env => _env;
+
+    internal Action<Action> Ui => _ui;
+    internal static WinTabs? Current { get; private set; }
+
+    // While a helper is in control ("Get help", see BrowserController.Help.cs). UI thread.
+    public Downloads? Downloads;
+    /// <summary>(tab's window) → true: the download that starts there is stopped.</summary>
+    public Func<IntPtr, bool>? BlockDownload;
+    /// <summary>True: what starts now came of the helper. A link to another app is stopped (tell = true says so to both sides).</summary>
+    public Func<bool, bool>? BlockApp;
+
+    /// <summary>Makes one of BrAIn's own views (WinBar) in the same browser process. It takes its turn with the page views, whose windows
+    /// are told apart by what appeared while they were made.</summary>
+    internal async Task<T> NewChromeAsync<T>(Func<CoreWebView2Environment, Task<T>> make, int seconds = 20)
+    {
+        await _createLock.WaitAsync();
+        try { return await Run(() => make(_env ?? throw new InvalidOperationException("WebView2 environment not created")), _ui).WaitAsync(TimeSpan.FromSeconds(seconds)); }
+        finally { _createLock.Release(); }
+    }
 
     public int Port { get; private set; }
     public bool SharedEnvironment { get; private set; }
@@ -84,9 +122,10 @@ internal sealed class WinTabs
         _ui = ui;
         _hwnd = hwnd;
         _grantPermissions = grantPermissions;
+        Current = this;
     }
 
-    private static Task<T> Run<T>(Func<Task<T>> start, Action<Action> ui)
+    internal static Task<T> Run<T>(Func<Task<T>> start, Action<Action> ui)
     {
         var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         ui(() =>
@@ -310,8 +349,8 @@ internal sealed class WinTabs
         }
         finally { _createLock.Release(); }
 
-        // The bridge shim must exist before the first document is created.
-        await Run(() => view.Core.AddScriptToExecuteOnDocumentCreatedAsync(Shim), _ui).WaitAsync(TimeSpan.FromSeconds(10));
+        // (The bridge between BrAIn's scripts and the host is part of the script CdpDriver registers: the private handle it makes must be
+        // gone again in the same breath, before any page script runs.)
 
         // Ghost tab that keeps the user's cookies: fill its in-memory profile before any page loads.
         if (view.Ghost) await SeedGhostCookiesAsync(view);
@@ -319,7 +358,7 @@ internal sealed class WinTabs
         // A real (cross-document) navigation, so NavigationCompleted is certain to fire; the data URL
         // carries the marker and paints the window colour instead of a white flash.
         var done = Arm(view);
-        var blank = "data:text/html;charset=utf-8,%3Ctitle%3E" + marker +
+        var blank = EmptyTab + marker +
             "%3C%2Ftitle%3E%3Cbody%20style%3D%22background%3A%230b0d12%22%3E%3C%2Fbody%3E";
         _ui(() => view.Core.Navigate(blank));
         await Task.WhenAny(done, Task.Delay(TimeSpan.FromSeconds(6)));
@@ -335,17 +374,28 @@ internal sealed class WinTabs
         var s = core.Settings;
         s.AreDevToolsEnabled = false;            // our own DevTools live in the page
         s.IsZoomControlEnabled = true;
+        s.IsStatusBarEnabled = false;            // and so does the address of the link below the pointer
 
-        try { c.DefaultBackgroundColor = Color.FromArgb(255, 11, 13, 18); } catch { }   // window colour, never a white flash
+        Paper(false);
         c.IsVisible = false;
         c.ZoomFactor = Math.Max(0.25, zoomPercent / 100.0);
         Refit(v);
 
+        c.GotFocus += (_, _) => WinBar.PageHasFocus();
+        // What lies behind a page that sets no background: white for websites, as in every browser (their text is black then), and the
+        // window's own colour for BrAIn's pages and an empty tab, so those never flash white.
+        void Paper(bool site) { try { c.DefaultBackgroundColor = site ? Color.White : Color.FromArgb(255, 11, 13, 18); } catch { } }
+        core.ContentLoading += (_, _) =>
+        {
+            var at = core.Source ?? "";
+            Paper(!at.StartsWith("about:", StringComparison.OrdinalIgnoreCase) && !at.StartsWith(OwnDocument, StringComparison.Ordinal)
+                && !at.StartsWith(EmptyTab, StringComparison.Ordinal));
+        };
         core.WebMessageReceived += (_, e) =>
         {
             string m;
             try { m = e.TryGetWebMessageAsString(); } catch { return; }
-            OnMessage?.Invoke(v.TabId, m);
+            if (ViewAuth.Accept(v.Token, m) is { } ours) OnMessage?.Invoke(v.TabId, ours);
         };
         core.PermissionRequested += (_, e) =>
         {
@@ -359,7 +409,9 @@ internal sealed class WinTabs
             var uri = e.Uri ?? "";
             // Handled without a NewWindow: nothing opens and window.open returns null
             if (BlockPopup?.Invoke(v.TabId, core.Source ?? "", uri) == true) { e.Handled = true; return; }
-            if (f.HasSize || f.HasPosition) return;
+            var helper = BlockApp?.Invoke(false) == true; // such a window would be outside of what BrAIn watches over: for a helper it is a tab like the others
+            if ((f.HasSize || f.HasPosition) && !helper) return;
+            if (helper) e.Handled = true;
             if (!uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
                 !uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return;
             e.Handled = true;
@@ -379,6 +431,26 @@ internal sealed class WinTabs
             try { on = core.ContainsFullScreenElement; } catch { return; }
             OnFullScreen?.Invoke(v.TabId, on);
         };
+        if (Downloads is { } list)
+        {
+            core.DownloadStarting += (_, e) =>
+            {
+                try { WinDownloads.Starting(e, list, _ui, BlockDownload?.Invoke(v.Hwnd) == true); }
+                catch (Exception ex) { e.Cancel = true; Log?.Invoke("a download could not be started: " + ex.Message); }
+            };
+            try { core.Profile.DefaultDownloadFolderPath = list.Dir; } catch { } // for the windows the engine opens itself (sized popups)
+        }
+        try
+        {
+            core.LaunchingExternalUriScheme += (_, e) =>
+            {
+                if (BlockApp?.Invoke(true) == true) e.Cancel = true;
+#if BRAIN_TEST
+                else { Log?.Invoke("would open another app for " + e.Uri.Split(':')[0]); e.Cancel = true; }
+#endif
+            };
+        }
+        catch (Exception ex) { Log?.Invoke("links to other apps can't be held back by this WebView2 Runtime: " + ex.Message); AppsGuarded = false; }
         core.NavigationCompleted += (_, _) => v.NavDone?.TrySetResult();
         core.ProcessFailed += (_, e) => Log?.Invoke($"WebView2 process failed ({e.ProcessFailedKind}) in tab {v.TabId.ToString("N")[..8]}");
     }
@@ -394,10 +466,10 @@ internal sealed class WinTabs
     {
         var (w, h) = Native.Win32.ClientSize(_hwnd());
         if (w <= 0 || h <= 0) return;
-        var size = new Size(w, h);
-        if (v.LastSize == size) return;   // a no-op resize still makes Chromium re-layout the page
-        v.LastSize = size;
-        v.Controller.Bounds = new Rectangle(0, 0, w, h);
+        var at = WinBar.PageArea(w, h) ?? new Rectangle(0, 0, w, h);
+        if (v.LastBounds == at) return;   // a no-op resize still makes Chromium re-layout the page
+        v.LastBounds = at;
+        v.Controller.Bounds = at;
     }
 
     /// <summary>Makes <paramref name="view"/> the visible one; every other view is hidden (and
@@ -411,6 +483,8 @@ internal sealed class WinTabs
             view.Controller.IsVisible = true;
             view.Visible = true;
             Native.Win32.BringToTop(view.Hwnd);   // above Photino's bootstrap view (and any view shown earlier)
+            WinBar.Raise();                       // and the toolbar above them all
+            WinOverlay.Shown(view.Hwnd);
             CancelSuspend(view);
             Resume(view);
             if (SuspendEnabled) SetMemory(view, low: false);
@@ -421,7 +495,8 @@ internal sealed class WinTabs
                 o.Visible = false;
                 if (SuspendEnabled) { SetMemory(o, low: true); ScheduleSuspend(o); }
             }
-            try { view.Controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic); } catch { }
+            if (!WinBar.HasFocus) // someone typing an address keeps typing it
+                try { view.Controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic); } catch { }
         });
     }
 
@@ -432,12 +507,14 @@ internal sealed class WinTabs
 
     public void RefitAll() => _ui(() =>
     {
+        WinBar.Layout();
         foreach (var v in _views.Values)
             try { if (!v.Closed) Refit(v); } catch { }
     });
 
     public void NotifyMoved() => _ui(() =>
     {
+        WinBar.Moved();
         foreach (var v in _views.Values)
             try { if (!v.Closed) v.Controller.NotifyParentWindowPositionChanged(); } catch { }
     });
@@ -448,6 +525,22 @@ internal sealed class WinTabs
     });
 
     public bool Has(View view) => !view.Closed;
+
+    /// <summary>False when this WebView2 Runtime (older than 115) opens other apps without asking first: then there is no "Get help".</summary>
+    internal static bool AppsGuarded { get; private set; } = true;
+
+    /// <summary>The view by its window.</summary>
+    internal static View? Of(IntPtr hwnd)
+    {
+        if (hwnd != IntPtr.Zero) foreach (var v in _live) if (v.Value.Hwnd == hwnd && !v.Value.Closed) return v.Value;
+        return null;
+    }
+
+    /// <summary>UI thread. The page's zoom (1 = 100 %).</summary>
+    internal static double ZoomOf(IntPtr hwnd) { try { return Of(hwnd)?.Controller.ZoomFactor ?? 1; } catch { return 1; } }
+
+    /// <summary>UI thread. The address the view shows right now.</summary>
+    internal static string? UrlOf(IntPtr hwnd) { try { return Of(hwnd)?.Core.Source; } catch { return null; } }
 
     /// <summary>The address the view shows right now (already the new page at document start,
     /// before the host's own record of the tab catches up).</summary>
@@ -490,6 +583,7 @@ internal sealed class WinTabs
         {
             if (view.Closed) return;
             view.Closed = true;
+            WinOverlay.Gone(view.Hwnd);
             CancelSuspend(view);
             try { view.Controller.IsVisible = false; } catch { }
         });

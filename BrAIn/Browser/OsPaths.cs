@@ -14,6 +14,9 @@ internal static class OsPaths
     /// The folder is not created here.</summary>
     internal static string LocalAppData()
     {
+#if BRAIN_TEST // test builds only: Windows has no variable that moves this folder, and a test must never open the person's own BrAIn data
+        if (Environment.GetEnvironmentVariable("BRAIN_TEST_STORE") is { Length: > 0 } own) return own;
+#endif
         var p = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
             Environment.SpecialFolderOption.DoNotVerify);
         if (!string.IsNullOrEmpty(p)) return p;
@@ -57,6 +60,9 @@ internal static class OsPaths
     /// folder from <c>~/.config/user-dirs.dirs</c>, falling back to <c>~/Downloads</c>.</summary>
     internal static string Downloads()
     {
+#if BRAIN_TEST
+        if (Environment.GetEnvironmentVariable("BRAIN_TEST_STORE") is { Length: > 0 } own) return Path.Combine(own, "Downloads");
+#endif
         var home = Home();
         if (OperatingSystem.IsLinux())
         {

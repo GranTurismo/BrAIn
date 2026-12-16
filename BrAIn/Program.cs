@@ -76,7 +76,7 @@ public static class Program
                   --profile <name>    Run this profile: its own sign-ins, passwords, history, bookmarks,
                                       site scripts and settings (default: the main profile; also
                                       BRAIN_PROFILE). Works for the command line too: brain --profile Work open …
-                  --no-split          (macOS) keep the toolbar inside the page instead of in
+                  --no-split          Keep the toolbar inside the page instead of in
                                       its own native view above it (also BRAIN_SPLIT=0)
                   --selftest-tabs     Run the tab-switching self-test, write selftest-tabs.txt, exit
                                       (--selftest-quiet skips the result dialog on Windows;

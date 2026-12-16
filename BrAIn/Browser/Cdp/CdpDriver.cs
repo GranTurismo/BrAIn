@@ -13,7 +13,9 @@ public sealed class CdpDriver : DriverBase
     private CdpSession? _session;
     private TaskCompletionSource? _loadFired;
     private string? _mainFrameId;
-    private static readonly string _injectSource = Assets.BrainJs + "\n" + Assets.ChromeJs;
+    private string? _lib;
+    // The bridge first (per-tab views: it holds the view's secret), then BrAIn's scripts, which end by removing the handle it gave them.
+    private string InjectSource => _lib ??= (Tab.WinView is Win.WinTabs.View v ? Win.WinTabs.ShimFor(v.Token) : "") + Controller.PageLibSource;
     private readonly Dictionary<string, (string Method, string Url, string? Type)> _pendingRequests = new();
 
     public CdpDriver(CdpClient cdp, BrowserTab tab, BrowserController controller)
@@ -60,7 +62,7 @@ public sealed class CdpDriver : DriverBase
         try
         {
             var res = await _session.SendAsync("Page.addScriptToEvaluateOnNewDocument",
-                new { source = Controller.QcBootFor(Tab) + _injectSource }, ct);
+                new { source = Controller.QcBootFor(Tab) + InjectSource }, ct);
             if (res.ValueKind == JsonValueKind.Object &&
                 res.TryGetProperty("identifier", out var idEl) &&
                 idEl.GetString() is { } id)
@@ -68,10 +70,11 @@ public sealed class CdpDriver : DriverBase
         }
         catch { /* older runtimes lack this method; controller reinjects anyway */ }
 
-        // Downloads: page-level behavior is deprecated but still honored by
+        // Downloads. Not for the per-tab views: WebView2 asks about theirs (WinDownloads), and wouldn't any more after this.
+        // Page-level behavior is deprecated but still honored by
         // WebView2 and its events arrive on this session; Browser-level is
         // the modern path but needs the browser target (sessionId null).
-        try
+        if (Tab.WinView is null) try
         {
             await _session.SendAsync("Page.setDownloadBehavior",
                 new { behavior = "allow", downloadPath = Controller.Downloads.Dir }, ct);
@@ -88,7 +91,7 @@ public sealed class CdpDriver : DriverBase
         }
 
         // Let the shared registry stop engine-side transfers on user cancel.
-        Controller.Downloads.EngineCancel = it =>
+        if (Tab.WinView is null) Controller.Downloads.EngineCancel = it =>
         {
             if (it.CdpGuid is null) return Task.CompletedTask;
             return _cdp.SendAsync("Browser.cancelDownload",
@@ -117,7 +120,9 @@ public sealed class CdpDriver : DriverBase
             // gap), and scripts evaluate in registration order so the newest
             // __brainBoot always wins.
             // quick-controls values first: chrome.js reads them as it starts, before the page paints
-            var src = Controller.QcBootFor(Tab) + "window.__brainBoot=" + stateJson + ";\n" + _injectSource;
+            // (with the toolbar in a view of its own this is for a web page, which can read it: only what a page may know, see PageFeed)
+            if (Controller.ToolbarApart) stateJson = PageFeed.ForWebPage(stateJson, Tab, Controller.Tabs.Active?.Id == Tab.Id) ?? "null";
+            var src = Controller.QcBootFor(Tab) + "window.__brainBoot=" + stateJson + ";\n" + InjectSource;
             var res = await _session.SendAsync("Page.addScriptToEvaluateOnNewDocument",
                 new { source = src }, ct);
             if (res.ValueKind == JsonValueKind.Object &&
@@ -178,11 +183,13 @@ public sealed class CdpDriver : DriverBase
         // arrive on ours. Both carry a guid keying one Downloads.Item.
         if (e.Method is "Browser.downloadWillBegin" or "Page.downloadWillBegin")
         {
+            if (Tab.WinView is not null) return; // WinDownloads reports those
             HandleDownloadWillBegin(e.Params);
             return;
         }
         if (e.Method is "Browser.downloadProgress" or "Page.downloadProgress")
         {
+            if (Tab.WinView is not null) return; // WinDownloads reports those
             HandleDownloadProgress(e.Params);
             return;
         }
@@ -241,6 +248,9 @@ public sealed class CdpDriver : DriverBase
                         {
                             _mainFrameId = fr.TryGetProperty("id", out var fid) ? fid.GetString() : null;
                             Controller.MarkReceiving(Tab); // main document committed: server has answered
+                            // whatever replaced BrAIn's own page is not one of them (the next one of those says so itself, see HandleWebMessage)
+                            if (fr.TryGetProperty("url", out var at) && at.GetString() is { } now && now != "about:blank"
+                                && !now.StartsWith(Win.WinTabs.OwnDocument, StringComparison.Ordinal)) Tab.InternalDoc = false;
                         }
                         // (no log line per navigation: addresses — private tabs' too, tokens in query strings — never go to a log)
                     }

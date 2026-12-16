@@ -177,8 +177,9 @@ internal static unsafe partial class MacView
         Finish(blk, _evalPool, s);
     }
 
-    /// <summary>Snapshot of a web view's visible area as a retained CGImage (zero on failure).</summary>
-    internal static Task<IntPtr> Snapshot(IntPtr view, double widthPoints)
+    /// <summary>Snapshot of a web view's visible area as a retained CGImage (zero on failure). Live: what it shows right now,
+    /// without waiting for the page to draw again.</summary>
+    internal static Task<IntPtr> Snapshot(IntPtr view, double widthPoints, bool live = false)
     {
         var tcs = new TaskCompletionSource<IntPtr>(TaskCreationOptions.RunContinuationsAsynchronously);
         var blk = Block(_snapPool, (IntPtr)(delegate* unmanaged<IntPtr, IntPtr, IntPtr, void>)&SnapDone, r => tcs.TrySetResult(r is IntPtr p ? p : IntPtr.Zero), out _);
@@ -188,6 +189,7 @@ internal static unsafe partial class MacView
             var num = ObjC.SendDoubleArg(ObjC.GetClass("NSNumber"), ObjC.Sel("numberWithDouble:"), widthPoints);
             ObjC.Send(cfg, ObjC.Sel("setSnapshotWidth:"), num);
         }
+        if (cfg != IntPtr.Zero && live) ObjC.SendNInt(cfg, ObjC.Sel("setAfterScreenUpdates:"), 0);
         ObjC.Send(view, ObjC.Sel("takeSnapshotWithConfiguration:completionHandler:"), cfg, blk);
         if (cfg != IntPtr.Zero) ObjC.Send(cfg, ObjC.Sel("release"));
         return tcs.Task;
@@ -195,11 +197,12 @@ internal static unsafe partial class MacView
 
     /// <summary>Runs <paramref name="js"/> in the view (in the named isolated world, or the page's own world when null) and
     /// returns its result as a string.</summary>
-    internal static Task<string?> Eval(IntPtr view, string js, string? world)
+    /// <param name="closed">the world may look into shadow roots that the page keeps closed, where this WebKit allows it</param>
+    internal static Task<string?> Eval(IntPtr view, string js, string? world, bool closed = false)
     {
         var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var blk = Block(_evalPool, (IntPtr)(delegate* unmanaged<IntPtr, IntPtr, IntPtr, void>)&EvalDone, r => tcs.TrySetResult(r as string), out _);
-        var w = World(world);
+        var w = World(world, closed);
         ObjC.Send(view, ObjC.Sel("evaluateJavaScript:inFrame:inContentWorld:completionHandler:"), ObjC.NsString(js), IntPtr.Zero, w, blk);
         return tcs.Task;
     }
@@ -208,14 +211,25 @@ internal static unsafe partial class MacView
 
     /// <summary>A script world, kept alive for good: WebKit drops a named world (and everything scripts left in it) once
     /// nothing holds the object, so a second call would otherwise meet a fresh, empty world.</summary>
-    private static IntPtr World(string? name)
+    private static IntPtr World(string? name, bool closed)
     {
         var cw = ObjC.GetClass("WKContentWorld");
         if (name is null) return ObjC.Send(cw, ObjC.Sel("pageWorld"));
         lock (_worlds)
         {
             if (_worlds.TryGetValue(name, out var w)) return w;
-            w = ObjC.Send(ObjC.Send(cw, ObjC.Sel("worldWithName:"), ObjC.NsString(name)), ObjC.Sel("retain"));
+            var cc = closed ? ObjC.GetClass("_WKContentWorldConfiguration") : IntPtr.Zero;
+            if (cc != IntPtr.Zero && ObjC.SendBool(cw, ObjC.Sel("respondsToSelector:"), ObjC.Sel("_worldWithConfiguration:")) != 0
+                && ObjC.SendBool(cc, ObjC.Sel("instancesRespondToSelector:"), ObjC.Sel("setAllowAccessToClosedShadowRoots:")) != 0)
+            {
+                var cfg = ObjC.Send(ObjC.Send(cc, ObjC.Sel("alloc")), ObjC.Sel("init"));
+                ObjC.Send(cfg, ObjC.Sel("setName:"), ObjC.NsString(name));
+                ObjC.SendNInt(cfg, ObjC.Sel("setAllowAccessToClosedShadowRoots:"), 1);
+                w = ObjC.Send(cw, ObjC.Sel("_worldWithConfiguration:"), cfg);
+                ObjC.Send(cfg, ObjC.Sel("release"));
+            }
+            if (w == IntPtr.Zero) w = ObjC.Send(cw, ObjC.Sel("worldWithName:"), ObjC.NsString(name));
+            ObjC.Send(w, ObjC.Sel("retain"));
             _worlds[name] = w;
             return w;
         }

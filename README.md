@@ -102,8 +102,8 @@ install `xvfb` as well, then use it through [the `brain` command](#the-brain-com
 - **The browser around it**: toolbar and tab strip, command palette, per-tab live views (switching tabs keeps
   scroll, form input and JS state), private tabs and Ghost mode, bookmarks and history, the downloads shelf,
   pop-up windows, permission and HTTP-auth prompts, element fullscreen (video players), the picture menu
-  (copy / save image), printing (GTK print dialog), web notifications (libnotify) and Watch this (page checks run
-  in an offscreen WebKitGTK view).
+  (copy / save image), printing (GTK print dialog), web notifications (libnotify), Watch this (page checks run
+  in an offscreen WebKitGTK view) and Get help.
 - **Password vault**: encrypted at rest. The key lives in the desktop keyring (libsecret: GNOME Keyring,
   KWallet, …) when one is running, otherwise in a key file only you can read. Revealing or filling a saved
   password asks for your account password first (checked through PAM, the way `sudo` does it; there is no
@@ -369,6 +369,8 @@ Notes on the design:
   (hidden Windows tabs freeze after 20 s). If per-tab
   views can't be created (or with `BRAIN_PERTAB=0`, or `--no-split` / `--no-toolbar`
   on macOS) all tabs fall back to sharing one view and a switch reloads the page.
+  The toolbar has a view of its own too, where no web page runs (`WkBar.cs`, `LinuxBar.cs`; on Windows `WinBar.cs` draws
+  it over the pages with DirectComposition, because a child window there can't be see-through).
   It talks to the host over Photino's
   `window.external` bridge (`sendMessage` commands out, `SendWebMessage` state
   pushes in) and auto-hides while screenshots are captured.
@@ -433,6 +435,37 @@ struck through, the new one rolls in, with how much it went up or down and a sma
   script and an agent's synthetic clicks can't add a watch from the menu: that needs your own click.
 - If the value disappears twice in a row, or the page now sends you to another site (signed out?), the card on
   `about:watches` says so. Private tabs and Ghost mode can't watch pages. macOS and Linux; not on Windows yet.
+
+## Get help — show someone the tab you're on
+
+Stuck on a page? ⋮ → **Get help from someone…** makes a link. Send it to someone you trust; it opens in any browser, on
+a phone too, with nothing to install. They see your tab and point at things with a pointer that carries their name. If
+pointing isn't enough, **Give control** lets them click and type. **Stop** is in the toolbar the whole time.
+
+- **You let them in.** Their name and a four-digit number appear on a card; they read out the number on their screen,
+  and if it matches you press **Allow**. The link works once, for ten minutes. A session ends after two hours at most.
+- **They see one tab.** Password, card, one-time-code and account-number fields, frames from other sites and BrAIn's
+  own cards are cut out of the picture on your computer, before anything is sent. `about:` pages and local files are
+  never shown, and when you switch tabs the picture stops until you come back or press *Show them this tab*. Everything
+  else on the page is visible to them, so think about which tab you share.
+- **Looking comes first; control is a second decision**, for one site. It ends when you move to another site and isn't
+  offered on bank and payment pages. While you use the mouse or keyboard yourself, the helper waits.
+- **Some buttons stay yours.** What looks like paying, deleting, sending or changing how an account is protected isn't
+  pressed for the helper, and neither is a small button that doesn't say what it does: BrAIn outlines it and you press
+  it, or not. The check is made again at the moment of the press, so a page can't swap the button in between. It reads
+  words, so it can miss one: watch what your helper does. Choosing files, downloads and links that open other apps are
+  off for them.
+- **Only your own click counts.** A web page or an AI agent can't start a session, let someone in or give control.
+- **Encrypted end to end.** The key is in the part of the link after `#`, which browsers don't send to servers. Both
+  sides meet at a small relay (`relay/` in this repository, at `brain.gtgroup.dev`) that passes on bytes it can't read
+  and stores nothing. BrAIn connects to it only after you press *Get help*.
+
+**If somebody contacts you** about a problem with your computer, your bank or an account and asks for a link, it is a
+scam. Get help isn't available with `--no-split` or `--headless`.
+
+To run your own relay: `docker build -t brainrelay relay`, put it behind a web server that serves `website/help/` at
+`https://your.site/help/` and passes `/help/ws` on to port 8090 (see `website/nginx.conf`), set
+`RELAY_ORIGINS=https://your.site`, and start BrAIn with `BRAIN_HELP_URL=https://your.site/help/`.
 
 ## Rewind — time travel for pages
 
@@ -545,6 +578,13 @@ wait, running flows stop before their next step, and read-only tools (state,
 snapshot, text, screenshot…) keep working. The button turns amber and counts
 blocked attempts. Click again to resume. Pause is per app run (not persisted).
 
+**Agent cursor.** When an agent acts on the page in front of
+you, an "AI" pointer glides to the spot first: a ring marks a click, an outline
+marks the field being typed into, and it fades a couple of seconds later. BrAIn
+draws it on top of the page, so websites cannot see or fake it and it is not in
+the agent's screenshots. A background tab, a hidden window and headless mode get
+none, and nothing waits for it there.
+
 ## Site scripts — JavaScript that runs itself
 
 Open the **Personality** page (⋮ → Personality, or `about:personality`) to manage
@@ -617,9 +657,9 @@ variance. Notable BrAIn wins: GitHub −67%, NYT −64%, Cloudflare −43%, Forb
 
 ## Known limitations
 
-- The Windows per-tab WebView2 views are new and have only been compile-verified;
-  run with `BRAIN_PERTAB=0` to get the previous shared-view behaviour. Diagnostics
-  go to `%LOCALAPPDATA%\BrAIn\brain.log`.
+- Windows is tested on Windows 11 in a virtual machine only. The toolbar has a view of its own there since 1.17.0; if
+  it misbehaves, `--no-split` puts it back into the page (without Get help), and `BRAIN_PERTAB=0` brings back one
+  shared view for all tabs. Diagnostics go to `%LOCALAPPDATA%\BrAIn\brain.log`.
 - `browser_pdf` is Windows-only (CDP `Page.printToPDF`).
 - Agent clicks (`browser_click`, `browser_click_at`) never touch your mouse or other apps: macOS hands genuine
   (trusted) mouse events to the page's own view, Linux delivers GDK mouse events to it, Windows uses the web engine's

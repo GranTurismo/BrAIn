@@ -168,8 +168,103 @@ internal static class Win32
             SetWindowLongPtr(hwnd, GwlExStyle, (IntPtr)((ex | WsExAppWindow) & ~WsExToolWindow));
             SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
                 SwpNoMove | SwpNoSize | SwpNoZOrder | SwpFrameChanged);
+            unsafe { SetWindowSubclass(hwnd, (IntPtr)(delegate* unmanaged<IntPtr, uint, IntPtr, IntPtr, IntPtr, IntPtr, IntPtr>)&Sizes, 1, IntPtr.Zero); }
         }
         catch { /* best effort */ }
+    }
+
+    [DllImport("comctl32.dll")] private static extern int SetWindowSubclass(IntPtr h, IntPtr proc, nint id, IntPtr data);
+    [DllImport("comctl32.dll")] private static extern IntPtr DefSubclassProc(IntPtr h, uint msg, IntPtr w, IntPtr l);
+
+    /// <summary>A window without a title bar maximizes over the whole screen, taskbar included, unless it tells Windows otherwise: up to
+    /// the taskbar, as every other window (F11 is there for the whole screen).</summary>
+    [UnmanagedCallersOnly]
+    private static unsafe IntPtr Sizes(IntPtr h, uint msg, IntPtr w, IntPtr l, IntPtr id, IntPtr data)
+    {
+        var result = DefSubclassProc(h, msg, w, l);
+        if (msg == 0x0024 /*WM_GETMINMAXINFO*/ && l != IntPtr.Zero)
+        {
+            var m = new Monitor { Size = sizeof(Monitor) };
+            if (GetMonitorInfoW(MonitorFromWindow(h, 2), ref m) != 0)
+            {
+                var p = (POINT*)l; // [1] the size and [2] the place when maximized; the window's invisible frame hangs over the edges
+                int fx = Math.Max(0, -p[2].X), fy = Math.Max(0, -p[2].Y);
+                p[1] = new POINT { X = m.WorkRight - m.WorkLeft + 2 * fx, Y = m.WorkBottom - m.WorkTop + 2 * fy };
+                p[2] = new POINT { X = m.WorkLeft - m.Left - fx, Y = m.WorkTop - m.Top - fy };
+            }
+        }
+        return result;
+    }
+
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hWnd);
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SystemParametersInfo(uint action, uint param, out RECT r, uint flags);
+
+    /// <summary>The window's first size is given in pixels, so on a screen set to 150 or 200 % it came out far too small (720 points wide,
+    /// with the close button outside it). Same size in points everywhere, centred, never larger than the screen.</summary>
+    internal static void SizeForScreen(IntPtr hwnd, int width, int height)
+    {
+        try
+        {
+            var scale = GetDpiForWindow(hwnd) / 96.0;
+            if (scale <= 1 || !SystemParametersInfo(0x0030 /*SPI_GETWORKAREA*/, 0, out var r, 0)) return;
+            int sw = r.Right - r.Left, sh = r.Bottom - r.Top;
+            int w = (int)Math.Min(width * scale, sw * 0.94), h = (int)Math.Min(height * scale, sh * 0.94);
+            SetWindowPos(hwnd, IntPtr.Zero, r.Left + (sw - w) / 2, r.Top + (sh - h) / 2, w, h, SwpNoZOrder | 0x0010 /*no activation*/);
+        }
+        catch { /* best effort */ }
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct Placement { public int Size, Flags, Show, MinX, MinY, MaxX, MaxY, Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] private struct Monitor { public int Size, Left, Top, Right, Bottom, WorkLeft, WorkTop, WorkRight, WorkBottom, Flags; }
+    [DllImport("user32.dll")] private static extern int GetWindowPlacement(IntPtr h, ref Placement p);
+    [DllImport("user32.dll")] private static extern int SetWindowPlacement(IntPtr h, ref Placement p);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr h, uint which);
+    [DllImport("user32.dll")] private static extern int GetMonitorInfoW(IntPtr monitor, ref Monitor info);
+    private static (IntPtr Style, Placement Place, RECT At)? _windowed; // what the main window was before it filled the screen
+
+    /// <summary>The window's rounded corners and the thin line Windows draws around it. Without them a full-screen window really
+    /// reaches the edge of the screen; with them the desktop shows through there.</summary>
+    private static void Edge(IntPtr hwnd, bool on)
+    {
+        try
+        {
+            int corners = on ? DwmwcpRound : 1 /*square*/, line = unchecked((int)(on ? 0xFFFFFFFF /*the usual one*/ : 0xFFFFFFFE /*none*/));
+            DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref corners, sizeof(int));
+            DwmSetWindowAttribute(hwnd, 34 /*DWMWA_BORDER_COLOR*/, ref line, sizeof(int));
+        }
+        catch { /* Windows 10 has neither */ }
+    }
+
+    /// <summary>The main window fills its whole screen. (Photino's own property can't be asked: it takes every window without a title bar
+    /// for a full-screen one, so the first F11 did nothing and a video's full-screen button only filled the window.)</summary>
+    internal static bool IsFullScreen => _windowed is not null;
+
+    /// <summary>UI thread. Fills the screen the window is on, or puts the window back as it was: size, place, maximized or not.</summary>
+    internal static void SetFullScreen(IntPtr hwnd, bool on)
+    {
+        if (hwnd == IntPtr.Zero || on == IsFullScreen) return;
+        if (_windowed is { } was)
+        {
+            _windowed = null;
+            Edge(hwnd, true);
+            SetWindowLongPtr(hwnd, GwlStyle, was.Style);
+            SetWindowPlacement(hwnd, ref was.Place);
+            // the exact place again: Windows takes the frame off a maximized window's size, and this window draws to its edge
+            SetWindowPos(hwnd, IntPtr.Zero, was.At.Left, was.At.Top, was.At.Right - was.At.Left, was.At.Bottom - was.At.Top, SwpNoZOrder | SwpFrameChanged);
+            return;
+        }
+        var place = new Placement { Size = Marshal.SizeOf<Placement>() };
+        var m = new Monitor { Size = Marshal.SizeOf<Monitor>() };
+        if (GetWindowPlacement(hwnd, ref place) == 0 || GetMonitorInfoW(MonitorFromWindow(hwnd, 2 /*the nearest*/), ref m) == 0) return;
+        if (place.Show == 2 /*minimized*/) place.Show = 9 /*restore*/;
+        var style = GetWindowLongPtr(hwnd, GwlStyle);
+        GetWindowRect(hwnd, out var at);
+        _windowed = (style, place, at);
+        Edge(hwnd, false);
+        SetWindowLongPtr(hwnd, GwlStyle, (IntPtr)((long)style & ~0x00C40000L)); // without a frame to resize by
+        SetWindowPos(hwnd, IntPtr.Zero, m.Left, m.Top, m.Right - m.Left, m.Bottom - m.Top, SwpNoZOrder | SwpFrameChanged);
     }
 
     /// <summary>Asks DWM for rounded window corners (Win11 default look;
@@ -262,6 +357,16 @@ internal static class Win32
             return false;
         }
         finally { CloseClipboard(); }
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct FlashInfo { public uint Size; public IntPtr Window; public uint Flags, Count, Timeout; }
+    [DllImport("user32.dll")] private static extern int FlashWindowEx(ref FlashInfo info);
+
+    /// <summary>Lights up the window's button in the taskbar until the window comes to the front.</summary>
+    internal static void Flash(IntPtr hwnd)
+    {
+        var f = new FlashInfo { Size = (uint)Marshal.SizeOf<FlashInfo>(), Window = hwnd, Flags = 2 | 12 /*the taskbar button, until in front*/, Count = 3 };
+        FlashWindowEx(ref f);
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]

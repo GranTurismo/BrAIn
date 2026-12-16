@@ -817,6 +817,9 @@ public sealed class WebKitDriver : DriverBase
             }
         }
 
+        // this grabs the window as it is on screen: the agent's cursor must not be in it
+        Controller.HideAgentCursor(Tab);
+        await Task.Delay(50, ct);
         var png = Controller.InvokeOnUi(() =>
         {
             var win = _windowNumber != 0 ? NativeShell.WindowById(_windowNumber) : IntPtr.Zero;

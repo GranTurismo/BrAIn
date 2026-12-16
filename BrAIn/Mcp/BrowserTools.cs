@@ -217,6 +217,28 @@ public sealed class BrowserTools(BrowserController browser)
 
     // ========================================================== INTERACTION
 
+    /// <summary>Sends the visible agent cursor to the element an action is about to use and waits until it is there
+    /// (Browser/BrowserController.Cursor.cs). Costs nothing when no one can see it.</summary>
+    private Task PointAt(BrowserTab tab, string element, CursorAct act, CancellationToken ct)
+        => PointAtRect(tab, $"window.__brain.rect({Js(element)})", act, ct);
+
+    private async Task PointAtRect(BrowserTab tab, string rectScript, CursorAct act, CancellationToken ct)
+    {
+        if (!browser.AgentCursorVisible(tab)) return;
+        try
+        {
+            if (await browser.EvaluateAsync(rectScript, false, tab, ct) is not { ValueKind: JsonValueKind.Object } r) return;
+            double V(string name) => r.GetProperty(name).GetDouble();
+            var (x, y, w, h) = (V("x"), V("y"), V("w"), V("h"));
+            if (w <= 0 || h <= 0) return;
+            // in a text field the pointer rests near the right end, clear of what is being written
+            var at = act == CursorAct.Type ? x + Math.Max(w / 2, w - 30) : x + w / 2;
+            await browser.AgentCursorAsync(tab, at, y + h / 2, act, (x, y, w, h), ct);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { /* decoration: the action itself reports what is wrong */ }
+    }
+
     [McpServerTool(Name = "browser_click"), Description("Click an element (scrolls it into view first). Delivered to the page as genuine, trusted input, so clicks count as user activation (passkeys, popups). It stays inside BrAIn: the user's mouse is not moved and no other app is clicked or raised.")]
     public async Task<string> Click(
         [Description(SelHelp)] string element,
@@ -230,6 +252,7 @@ public sealed class BrowserTools(BrowserController browser)
         // prompts, payment sheets, popup-openers — work like a human click.
         // None of it goes through the OS pointer: it never moves the user's mouse or lands in another app.
         var driver = await browser.DriverOrThrowAsync(t, ct);
+        await PointAt(t, element, CursorAct.Click, ct);
         if (driver.SupportsRealInput)
         {
             var r2 = await browser.EvaluateAsync($"window.__brain.rect({Js(element)})", false, t, ct);
@@ -296,6 +319,7 @@ public sealed class BrowserTools(BrowserController browser)
             _ => MouseButton.Left,
         };
         var driver = await browser.DriverOrThrowAsync(t, ct);
+        await browser.AgentCursorAsync(t, x, y, clicks > 1 ? CursorAct.DoubleClick : CursorAct.Click, null, ct);
         await driver.ClickAtAsync(x, y, btn, Math.Clamp(clicks, 1, 3), ct);
         return $"clicked at ({x},{y}) {button} x{clicks}";
     }
@@ -308,6 +332,7 @@ public sealed class BrowserTools(BrowserController browser)
     {
         var t = ResolveTab(tab);
         await EnsureLibAsync(t, ct);
+        await PointAt(t, element, CursorAct.DoubleClick, ct);
         var r = await browser.EvaluateTextAsync($"window.__brain.dblclick({Js(element)})", t, ct);
         return $"dblclick {element}: {r}";
     }
@@ -320,6 +345,7 @@ public sealed class BrowserTools(BrowserController browser)
     {
         var t = ResolveTab(tab);
         await EnsureLibAsync(t, ct);
+        await PointAt(t, element, CursorAct.Move, ct);
         var r = await browser.EvaluateTextAsync($"window.__brain.hover({Js(element)})", t, ct);
         return $"hover {element}: {r}";
     }
@@ -333,6 +359,7 @@ public sealed class BrowserTools(BrowserController browser)
     {
         var t = ResolveTab(tab);
         await EnsureLibAsync(t, ct);
+        await PointAt(t, element, CursorAct.Type, ct);
         var r = await browser.EvaluateTextAsync($"window.__brain.fill({Js(element)},{Js(text)})", t, ct);
         // Say plainly when the field did not take the text, so the agent does not assume it worked.
         if (r.Contains("\"set\":false", StringComparison.Ordinal))
@@ -353,6 +380,7 @@ public sealed class BrowserTools(BrowserController browser)
         var focus = await browser.EvaluateAsync("window.__brain.focusInfo()", false, t, ct);
         if (focus is { ValueKind: JsonValueKind.Object } f && f.TryGetProperty("editable", out var ed) && ed.ValueKind == JsonValueKind.False)
             return "FAILED: no text field is focused, so nothing was typed. Click the field first, or use browser_type with the field's element ref.";
+        await PointAtRect(t, "window.__brain.focusRect()", CursorAct.Type, ct);
         await driver.InsertTextAsync(text, ct);
         return "text inserted";
     }
@@ -385,6 +413,7 @@ public sealed class BrowserTools(BrowserController browser)
         var t = ResolveTab(tab);
         await EnsureLibAsync(t, ct);
         var vals = JsonSerializer.Serialize(values);
+        await PointAt(t, element, CursorAct.Type, ct);
         var r = await browser.EvaluateTextAsync($"window.__brain.selectOption({Js(element)},{vals})", t, ct);
         return $"select {element}: {r}";
     }
@@ -398,6 +427,7 @@ public sealed class BrowserTools(BrowserController browser)
     {
         var t = ResolveTab(tab);
         await EnsureLibAsync(t, ct);
+        await PointAt(t, element, CursorAct.Click, ct);
         var r = await browser.EvaluateTextAsync(
             $"window.__brain.setChecked({Js(element)},{(check ? "true" : "false")})", t, ct);
         return $"setChecked {element}: {r}";
@@ -426,6 +456,7 @@ public sealed class BrowserTools(BrowserController browser)
         var t = ResolveTab(tab);
         await EnsureLibAsync(t, ct);
         var r = await browser.EvaluateTextAsync($"window.__brain.scrollTo({Js(element)})", t, ct);
+        await PointAt(t, element, CursorAct.Move, ct);
         return $"scrollTo {element}: {r}";
     }
 
@@ -966,6 +997,7 @@ public sealed class BrowserTools(BrowserController browser)
                 "inp.dispatchEvent(new Event('change',{bubbles:true}));" +
                 "return 'injected '+f.name+' ('+f.size+' bytes); input.files='+inp.files.length;" +
                 "}catch(e){return 'ERR '+String(e&&e.stack||e)}})()";
+            if (element is not null) await PointAt(t, element, CursorAct.Click, ct);
             r = await browser.EvaluateTextAsync(js, t, ct);
         }
         finally

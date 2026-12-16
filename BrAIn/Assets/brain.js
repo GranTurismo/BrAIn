@@ -594,6 +594,14 @@
         return { editable: ed, tag: t, name: accName(el) };
     }
 
+    // where the focused field is, for the agent's cursor (null: nothing is focused)
+    function focusRect() {
+        var el = deepActive();
+        if (!el || el === document.body || el === document.documentElement) return null;
+        var r = el.getBoundingClientRect();
+        return { x: r.x, y: r.y, w: r.width, h: r.height };
+    }
+
     function insertText(text) {
         var el = deepActive();
         if (!el || el === document.body) return { ok: false, error: 'no focused element' };
@@ -842,7 +850,8 @@
             clickProbe.got = {
                 tag: t && t.tagName,
                 name: ((t && t.getAttribute && t.getAttribute('aria-label')) || (t && t.innerText) || '').slice(0, 40),
-                hit: !!(el && t && (el === t || el.contains(t) || t.contains(el))),
+                // a wrapper around the target counts, the page's own body does not: it contains everything
+                hit: !!(el && t && (el === t || el.contains(t) || (t.contains(el) && t !== document.body && t !== document.documentElement))),
             };
         };
         window.addEventListener('mousedown', clickProbe.h, true);
@@ -2298,7 +2307,7 @@
     window.__brain = {
         v: 6,
         armBelt: armBelt, disarmBelt: disarmBelt,
-        snapshot: snapshot, resolve: resolve, queryAll: queryAll, clickWatch: clickWatch, clickResult: clickResult, focusInfo: focusInfo,
+        snapshot: snapshot, resolve: resolve, queryAll: queryAll, clickWatch: clickWatch, clickResult: clickResult, focusInfo: focusInfo, focusRect: focusRect,
         click: click, clickAt: clickAt, dblclick: dblclick, hover: hover,
         fill: fill, insertText: insertText, pressKey: pressKey,
         setChecked: setChecked, selectOption: selectOption,

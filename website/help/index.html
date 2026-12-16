@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Help someone · BrAIn</title>
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0d0b0a">
+<link rel="icon" type="image/png" href="../assets/favicon.png">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+
+<main id="door">
+  <div class="box">
+    <img class="mark" src="../assets/logo.png" alt="BrAIn" width="44" height="44">
+
+    <section data-step="name">
+      <h1>Someone asked for your help</h1>
+      <p>You'll see one tab of their browser and can point at things in it. Nothing to install.</p>
+      <form id="join" autocomplete="off">
+        <label for="name">Your name, so they know it's you</label>
+        <input id="name" maxlength="24" required autocomplete="given-name" enterkeyhint="go">
+        <button class="go">Start helping</button>
+      </form>
+    </section>
+
+    <section data-step="wait" hidden>
+      <h1>Read them this number</h1>
+      <p class="code" id="code" aria-live="polite">····</p>
+      <p>They see the same number and press <b>Allow</b> when it matches.</p>
+    </section>
+
+    <section data-step="over" hidden>
+      <h1 id="overTitle"></h1>
+      <p id="overText"></p>
+    </section>
+
+    <p class="foot">The connection is encrypted from this page to their browser. <a href="https://brain.gtgroup.dev/">What is BrAIn?</a></p>
+  </div>
+</main>
+
+<div id="room" hidden>
+  <header>
+    <span class="site"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.2" y="7" width="9.6" height="6.6" rx="1.8"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7"/></svg><span id="site"></span></span>
+    <span id="state" role="status"></span>
+    <span class="sp"></span>
+    <button id="back" hidden title="Go back one page">Back</button>
+    <button id="keys" hidden title="Open the keyboard">Keyboard</button>
+    <button id="ask" class="go">Ask to click and type</button>
+    <button id="leave">Leave</button>
+  </header>
+  <div id="stage">
+    <div id="sheet">
+      <canvas id="page" width="1280" height="800"></canvas>
+      <canvas id="over" width="1280" height="800" role="img" aria-label="The page of the person you are helping"></canvas>
+      <div id="list" role="listbox" hidden></div>
+    </div>
+    <div id="pause" hidden></div>
+  </div>
+  <div id="note" role="status" aria-live="polite"></div>
+  <textarea id="typing" aria-label="Typing goes to the page you are helping with" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+</div>
+
+<noscript><p class="noscript">This page needs JavaScript.</p></noscript>
+<script type="module" src="help.js"></script>
+</body>
+</html>
