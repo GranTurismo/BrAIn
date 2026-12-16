@@ -455,7 +455,8 @@ internal static class CliMain
     /// on a server) here and it shares the browser that <c>brain view</c> shows.</summary>
     private static int Bridge()
     {
-        if (!ControlClient.EnsureRunning(quiet: true)) return 2;
+        // AI apps start this with every session. While no BrAIn is open it answers on its own and opens one only for a tool call.
+        if (ControlClient.GetInfo() is null) return LazyMcp.Run();
         using var sock = ControlClient.TryConnect();
         if (sock is null) { Console.Error.WriteLine("brain mcp: BrAIn is not answering"); return 2; }
         using var ns = new System.Net.Sockets.NetworkStream(sock);

@@ -141,6 +141,16 @@ public sealed class FlowService
                 _methods[n] = m;
     }
 
+    /// <summary>For <c>brain mcp</c> while no BrAIn is open: only lists the saved flows as tools (no browser, nothing written).</summary>
+    internal FlowService(string storeDir)
+    {
+        _browser = null!;
+        _log = null!;
+        _tools = null!;
+        _dir = Path.Combine(storeDir, "flows");
+        _pendingDir = Path.Combine(_dir, "pending");
+    }
+
     public string FlowsDir => _dir;
 
     // ---------------- storage ----------------

@@ -2,6 +2,18 @@
 
 All notable changes to BrAIn. Releases and installers: https://github.com/GranTurismo/BrAIn/releases
 
+## 1.16.1 — 2026-12-16
+
+**Scope:** every platform gets 1.16.1. **macOS and Linux:** the fix below. **Windows:** only the version number; there an
+AI app still opens BrAIn when it connects.
+
+### Fixed
+- **AI apps no longer open BrAIn just by starting.** After **Connect your AI** (or with `BrAIn mcp` set up by hand), every
+  new session of Claude Code, Claude Desktop, Codex and the others opened BrAIn, even when the AI never browsed. Now
+  BrAIn opens only when the AI first uses a browser tool. There is nothing to reconnect: updating is enough.
+- Until then the AI still sees every tool, your saved flows and site APIs included.
+- A script that pipes its whole request into `BrAIn mcp` and closes it now gets its answer even when BrAIn had to start.
+
 ## 1.16.0 — 2026-12-14
 
 **Scope:** every platform gets 1.16.0. **macOS and Linux:** Watch this, below. **Windows:** only the version number;

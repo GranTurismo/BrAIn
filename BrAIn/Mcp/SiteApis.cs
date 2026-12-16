@@ -68,6 +68,19 @@ public sealed class ApiService
         _browser = browser;
         _dir = Path.Combine(browser.StoreDir, "apis");
         try { Directory.CreateDirectory(_dir); } catch { }
+        Load();
+    }
+
+    /// <summary>For <c>brain mcp</c> while no BrAIn is open: only lists the approved endpoints as tools (nothing written).</summary>
+    internal ApiService(string storeDir)
+    {
+        _browser = null!;
+        _dir = Path.Combine(storeDir, "apis");
+        if (Directory.Exists(_dir)) Load();
+    }
+
+    private void Load()
+    {
         foreach (var f in Directory.EnumerateFiles(_dir, "*.json"))
         {
             try

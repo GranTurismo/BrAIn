@@ -236,8 +236,9 @@ your computer. **Choose** next to the button lists them with a switch for each, 
 | Devin Desktop (formerly Windsurf) | `~/.config/devin/mcp_config.json` (`%APPDATA%\devin` on Windows) |
 | Windsurf | `~/.codeium/windsurf/mcp_config.json` |
 
-On macOS and Linux the entry runs `BrAIn mcp`, which attaches to the BrAIn window you have open (and starts BrAIn when it
-isn't running). Some rules hold for every app:
+On macOS and Linux the entry runs `BrAIn mcp`, which attaches to the BrAIn window you have open. When BrAIn is closed it
+stays closed: AI apps start the entry with every session, and BrAIn opens only when the AI first uses a browser tool. Some
+rules hold for every app:
 - A `brain` server you set up yourself is never replaced or removed. Switching an app off removes only the entry that runs
   this BrAIn.
 - A settings file that isn't plain JSON is left alone, and so is a `config.toml` that lists its servers in another layout.

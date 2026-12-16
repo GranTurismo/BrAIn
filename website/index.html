@@ -477,7 +477,7 @@
     <div class="txt">
       <h3 class="rv">Any other MCP client? <span class="grad">Two lines of config.</span></h3>
       <ul class="rv">
-        <li><span><b>Over stdio:</b> on macOS and Linux, <code>BrAIn mcp</code> drives the window you already have open (and starts BrAIn when it isn't running).</span></li>
+        <li><span><b>Over stdio:</b> on macOS and Linux, <code>BrAIn mcp</code> drives the window you already have open. If BrAIn is closed, it opens only when the AI first uses the browser.</span></li>
         <li><span><b>Typical loop:</b> <code>browser_navigate</code> → <code>browser_snapshot</code> → <code>browser_click</code> / <code>browser_type</code> → <code>browser_state</code> to verify.</span></li>
         <li><span><b>Elements by ref or intent:</b> <code>e5</code>, <code>css:#id</code>, <code>text:Sign in</code>, <code>role:button:Submit</code>, <code>xpath:…</code></span></li>
         <li><span><b>Another profile:</b> <code>"args": ["--profile", "Work", "mcp"]</code>.</span></li>

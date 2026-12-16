@@ -595,7 +595,7 @@ internal static partial class AiConnect
         lines.Add($"[mcp_servers.{ServerName}]");
         lines.Add("command = " + TomlString(l.Command));
         lines.Add("args = [" + string.Join(", ", l.Args.Select(TomlString)) + "]");
-        // `brain mcp` may first have to start BrAIn: more than Codex's default 10 s on a cold start
+        // room for `brain mcp` on a slow machine: more than Codex's default 10 s
         lines.Add("startup_timeout_sec = 30");
         if (File.Exists(path)) Backup(path, backup);
         Write(path, string.Join("\n", lines));
