@@ -27,7 +27,7 @@
 <meta name="twitter:image:alt" content="BrAIn — a desktop browser with a built-in AI agent, Rewind page time-travel and a human kill switch.">
 <link rel="icon" type="image/png" href="assets/favicon.png?v=2">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=2">
-<link rel="stylesheet" href="assets/style.css?v=9">
+<link rel="stylesheet" href="assets/style.css?v=10">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -39,7 +39,7 @@
   "url": "https://brain.gtgroup.dev/",
   "downloadUrl": "https://github.com/GranTurismo/BrAIn/releases/latest",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-  "featureList": "Embedded MCP server, 71 MCP tools including bookmarks, history and downloads, Watch this (page change alerts), one-click setup for Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot and Devin, profiles with separate sign-ins and passwords, built-in Ollama agent, Rewind page time-travel, per-tab live views, agent pause/cancel kill switch, prompt-injection defences, site scripts, Site APIs, in-window DevTools, password vault with strong-password suggestions, remappable shortcuts, Chrome import",
+  "featureList": "Embedded MCP server, 71 MCP tools including bookmarks, history and downloads, Watch this (page change alerts), Get help (show one tab to someone you trust, who can point or click), one-click setup for Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot and Devin, profiles with separate sign-ins and passwords, built-in Ollama agent, Rewind page time-travel, per-tab live views, agent pause/cancel kill switch, prompt-injection defences, site scripts, Site APIs, in-window DevTools, password vault with strong-password suggestions, remappable shortcuts, Chrome import",
   "screenshot": "https://brain.gtgroup.dev/assets/og.png?v=2",
   "sameAs": "https://github.com/GranTurismo/BrAIn"
 }
@@ -52,10 +52,11 @@
     { "@type": "Question", "name": "How is BrAIn different from Playwright MCP or an MCP browser extension?", "acceptedAnswer": { "@type": "Answer", "text": "Those drive a browser from the outside — a debug connection, a throwaway profile or an extension sandbox. BrAIn is the MCP server: your real profile and sessions, no setup, and the agent can use things that exist only inside the browser (Rewind, the activity log, flows, the pause switch, the listener registry)." } },
     { "@type": "Question", "name": "What about CAPTCHAs and logins?", "acceptedAnswer": { "@type": "Answer", "text": "BrAIn doesn't try to defeat them. browser_ask_human brings the tab to the front, shows you a card, waits while you do the step, then the agent carries on. Passwords are never typed by the agent — the vault needs your OS authentication." } },
     { "@type": "Question", "name": "Is Rewind recording everything I do?", "acceptedAnswer": { "@type": "Answer", "text": "No. It is off by default and asks before it starts. When on, it keeps compressed DOM snapshots in memory only (never on disk), skips private tabs, login pages and sites you exclude, drops a tab's history when the tab closes, and enforces age and size budgets." } },
-    { "@type": "Question", "name": "Does BrAIn send data anywhere?", "acceptedAnswer": { "@type": "Answer", "text": "There is no telemetry or analytics. The only call BrAIn makes on its own is the self-updater asking GitHub for the latest release (and downloading it, checked against BrAIn's signing key and SHA-256, when you accept). Otherwise it talks to the sites you visit, to your MCP client over stdio, and to a local Ollama server if you use the built-in agent. Connect your AI only edits settings files on your own computer." } },
+    { "@type": "Question", "name": "Does BrAIn send data anywhere?", "acceptedAnswer": { "@type": "Answer", "text": "There is no telemetry or analytics. The only call BrAIn makes on its own is the self-updater asking GitHub for the latest release (and downloading it, checked against BrAIn's signing key and SHA-256, when you accept). Otherwise it talks to the sites you visit, to your MCP client over stdio, and to a local Ollama server if you use the built-in agent. Connect your AI only edits settings files on your own computer. If you press Get help, the tab you share goes to your helper, encrypted, through a relay that can't read it." } },
     { "@type": "Question", "name": "Why does my OS warn me about the installer?", "acceptedAnswer": { "@type": "Answer", "text": "The builds are not code-signed yet. Verify the SHA-256 on this page, then: on macOS right-click the app → Open; on Windows choose More info → Run anyway in SmartScreen. Linux has no such gate: unpack the archive and run install.sh." } },
     { "@type": "Question", "name": "Can I use it as my daily browser?", "acceptedAnswer": { "@type": "Answer", "text": "It has the daily-driver basics — tabs, profiles, bookmarks, history, autocomplete, downloads, private tabs, password vault with suggestions, import, PiP, find, zoom, print, session restore. It does not have an extension store or sync." } },
     { "@type": "Question", "name": "Which AI apps can I connect, and how?", "acceptedAnswer": { "@type": "Answer", "text": "Open a new tab and click Connect your AI: BrAIn adds itself to every AI app it finds — Claude Desktop, Claude Code, Codex and the ChatGPT desktop app, Gemini CLI, Cursor, GitHub Copilot and Devin. Any other MCP client works too: point it at the BrAIn program (over stdio)." } },
+    { "@type": "Question", "name": "Is it safe to let someone into my browser with Get help?", "acceptedAnswer": { "@type": "Answer", "text": "They see one tab, and only after you press Allow. Password, card and code fields, and frames from other sites, are cut out of the picture on your computer before anything is sent. At first they can only point. Control is for one site, isn't offered on bank and payment pages BrAIn recognises, and buttons that say they pay, delete or send wait for your own click. BrAIn goes by the words on a button, so watch what your helper does. They do see whatever else is on that page, so let in only someone you know." } },
     { "@type": "Question", "name": "Can a web page take over the agent?", "acceptedAnswer": { "@type": "Answer", "text": "BrAIn makes it hard. Agents read a page the way you see it, so text hidden from people never reaches them; visible text addressed to an AI is passed on with a warning; approving the agent's own scripts, flows and Site APIs needs your click; and saved passwords, key files and passwords on the clipboard are off-limits to agents." } }
   ]
 }
@@ -74,6 +75,7 @@
   <div class="links" id="links">
     <a href="#features">Features</a>
     <a href="#rewind">Rewind</a>
+    <a href="#help">Get help</a>
     <a href="#agent">Agent</a>
     <a href="#speed">Benchmarks</a>
     <a href="#connect">Connect</a>
@@ -104,6 +106,7 @@
         <a class="btn" href="#rewind">See Rewind in action</a>
       </div>
       <div class="meta rv" style="--d:.28s">
+        <a class="chip" href="#help"><i></i>New: get help with a link</a>
         <span class="chip"><i></i>71 MCP tools</span>
         <span class="chip"><i></i>WebKit · WebView2 · WebKitGTK</span>
         <span class="chip"><i></i>No telemetry</span>
@@ -245,7 +248,7 @@
       <div class="card b-k spot rv">
         <div class="icon"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9 16h6"/></svg></div>
         <h3>Ollama agent, built in</h3>
-        <p>No MCP client needed: chat with a local Ollama model that drives the browser. It streams the answer and the model's thinking in a side panel beside the page (macOS and Linux), so you can watch the page while it works. The <b style="color:var(--ink)">Agent</b> button in the toolbar opens it.</p>
+        <p>No MCP client needed: chat with a local Ollama model that drives the browser. It streams the answer and the model's thinking in a side panel beside the page, so you can watch the page while it works. The <b style="color:var(--ink)">Agent</b> button in the toolbar opens it.</p>
         <div class="mini"><div class="pill-row"><span class="pill">local models</span><span class="pill">same guards</span><span class="pill">Cancel = hard stop</span></div></div>
       </div>
       <div class="card b-l spot rv" style="--d:.05s">
@@ -336,6 +339,38 @@
         <input class="field" id="rwSearch" placeholder="Search snapshots… try “ETH” or “halt”" autocomplete="off" spellcheck="false">
         <button class="btn sm" id="rwPause">Pause feed</button>
       </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ GET HELP ============ -->
+<section id="help">
+  <div class="wrap split rev">
+    <div class="card demo hx rv">
+      <div class="dh"><span class="dots"><i></i><i></i><i></i></span><span>Get help</span><span class="sp"></span><span id="hxStep"></span><button class="btn sm" id="hxReplay" title="Play again" aria-label="Play again">↻</button></div>
+      <div class="hx-stage" id="hxStage" role="img" aria-label="Animation: you send a link, Nino opens it on a phone, you allow it, Nino points at a field and fills it in, and only you can press Pay">
+        <div class="hx-win" id="hxWin" aria-hidden="true">
+          <div class="hx-bar"><i></i><i></i><i></i><span class="hx-url">water.example</span><span class="hx-pill" id="hxPill"><svg viewBox="0 0 16 16"><circle cx="6" cy="5" r="2.6"/><path d="M1.8 13.2c.3-2.6 1.9-4 4.2-4 .6 0 1.1.1 1.6.3"/><path d="M9 8.2l5 2-2.1.9-.9 2.1z" fill="currentColor"/></svg><b id="hxWho"></b><em>Stop</em></span></div>
+          <div class="hx-page" id="hxMine"></div>
+          <div class="hx-card" id="hxCard"></div>
+          <div class="hx-ptr" id="hxPtr"><svg viewBox="0 0 24 24"><path d="M5 2.5l13.5 10.2-6.2.9 3.6 6.9-2.6 1.3-3.6-7-4.7 4.2z"/></svg><span>Nino</span></div>
+          <div class="hx-me" id="hxMe"><svg viewBox="0 0 24 24"><path d="M5 2.5l13.5 10.2-6.2.9 3.6 6.9-2.6 1.3-3.6-7-4.7 4.2z" fill="#fff" stroke="#1a1310" stroke-width="1.3" stroke-linejoin="round"/></svg></div>
+        </div>
+        <div class="hx-phone" id="hxPhone" aria-hidden="true"><small>Nino's phone</small><div class="hx-scr" id="hxTheirs"></div><i class="hx-tap" id="hxTap"></i></div>
+      </div>
+    </div>
+    <div class="txt">
+      <span class="eyebrow rv">New: Get help</span>
+      <h2 class="rv">Stuck on a page? <span class="grad">Send a link.</span></h2>
+      <p class="lead rv">Press <b style="color:var(--ink)">Get help</b> and someone you trust sees the tab you're on, in whatever browser they have. They point and you follow, or you let them click and type for you.</p>
+      <ul class="rv">
+        <li><span><b>One link, nothing to install.</b> It opens on a phone or any computer, without an account. It works once and only for ten minutes.</span></li>
+        <li><span><b>You let them in.</b> You see their name and a four-digit number. If the number they read out matches, press <i>Allow</i>.</span></li>
+        <li><span><b>One tab, not your computer.</b> Password, card and code fields are blank boxes on their side. They never see your other tabs, history or files.</span></li>
+        <li><span><b>Paying, deleting and sending stay with you.</b> Even when they're in control, buttons like these are left for you: BrAIn shows you which one they mean, and you decide.</span></li>
+        <li><span><b>Encrypted between the two of you.</b> A small relay passes the data along and can't read it. <i>Stop</i> ends it at once.</span></li>
+      </ul>
+      <p class="note rv">You need BrAIn on macOS, Windows or Linux. Your helper needs only a browser.</p>
     </div>
   </div>
 </section>
@@ -540,11 +575,12 @@
       <details><summary>How is this different from Playwright MCP or an MCP browser extension?</summary><div class="ans"><p>Those drive a browser from the outside — a debug connection, a throwaway profile or an extension sandbox. BrAIn <i>is</i> the MCP server: your real profile and sessions, no setup, and the agent can use things that exist only inside the browser (Rewind, the activity log, flows, the pause switch, the listener registry).</p><p>The trade-off: BrAIn only automates itself. If your workflow spans other desktop apps, a computer-use agent can still do that — and can control BrAIn too.</p></div></details>
       <details><summary>What about CAPTCHAs and logins?</summary><div class="ans"><p>BrAIn doesn't try to defeat them. <code>browser_ask_human</code> brings the tab to the front, shows you a card, waits while you do the step, then the agent carries on. Passwords are never typed by the agent from memory — the vault needs your OS authentication.</p></div></details>
       <details><summary>Is Rewind recording everything I do?</summary><div class="ans"><p>No. It is off by default and asks before it starts. When on, it keeps compressed DOM snapshots in memory only (never on disk), skips private tabs, login pages and sites you exclude, drops a tab's history when the tab closes, and enforces age and size budgets. The agent can only read it if you separately allow that.</p></div></details>
-      <details><summary>Does BrAIn send data anywhere?</summary><div class="ans"><p>There is no telemetry or analytics. The only call BrAIn makes on its own is the self-updater asking GitHub for the latest release (and downloading it, checked against BrAIn's signing key and SHA-256, when you accept). Otherwise it talks to the sites you visit, to your MCP client over stdio, and to a local Ollama server if you use the built-in agent. <i>Connect your AI</i> only edits settings files on your own computer. Whatever your AI client does with tool results is governed by that client.</p></div></details>
+      <details><summary>Does BrAIn send data anywhere?</summary><div class="ans"><p>There is no telemetry or analytics. The only call BrAIn makes on its own is the self-updater asking GitHub for the latest release (and downloading it, checked against BrAIn's signing key and SHA-256, when you accept). Otherwise it talks to the sites you visit, to your MCP client over stdio, and to a local Ollama server if you use the built-in agent. If you press <i>Get help</i>, the tab you share goes to your helper, encrypted, through a relay on this site that can't read it and keeps nothing; until you press it, BrAIn connects to no relay. <i>Connect your AI</i> only edits settings files on your own computer. Whatever your AI client does with tool results is governed by that client.</p></div></details>
       <details><summary>Why does my OS warn me about the installer?</summary><div class="ans"><p>The builds are not code-signed yet (that needs a paid certificate on each platform). Verify the SHA-256 on this page, then: on macOS right-click the app → Open (or <code>xattr -dr com.apple.quarantine /Applications/BrAIn.app</code>); on Windows choose <b>More info → Run anyway</b> in SmartScreen. Linux has no such warning: unpack the archive and run <code>install.sh</code>.</p></div></details>
       <details><summary>Can I use it as my daily browser?</summary><div class="ans"><p>It has the daily-driver basics — tabs, profiles, bookmarks, history, autocomplete, downloads, private tabs, a password vault with autofill and strong-password suggestions, import, PiP, find, zoom, print, session restore. It does not have an extension store or sync. Try it for a week and tell us what's missing.</p></div></details>
       <details><summary>Which AI apps can I connect, and how?</summary><div class="ans"><p>Open a new tab and click <b>Connect your AI</b>. BrAIn adds itself to every AI app it finds — Claude Desktop, Claude Code, Codex and the ChatGPT desktop app, Gemini CLI, Cursor, GitHub Copilot (VS Code and the CLI) and Devin — and <b>Choose</b> switches each one on or off. A <code>brain</code> server you set up yourself is never replaced, and each settings file keeps a backup. Reopen the desktop apps once; command-line tools have it at once. Any other MCP client works by hand: <a href="#connect">see Connect</a>.</p></div></details>
       <details><summary>Can a web page take over the agent?</summary><div class="ans"><p>BrAIn makes it hard, without asking you more questions. The agent reads a page the way you see it, so text hidden from people (white on white, zero size, off screen) never reaches it, and visible text written to an AI (“ignore your previous instructions…”) is passed on with a warning that it came from the page. An agent can't approve its own site scripts, flows or Site APIs: that needs your real click. Saved passwords, SSH and cloud keys, AI apps' sign-in files and passwords on the clipboard are off-limits to agents, and a web page can't send BrAIn commands of its own.</p></div></details>
+      <details><summary>Is it safe to let someone into my browser with Get help?</summary><div class="ans"><p>They see one tab, and only after you press <i>Allow</i>. Password, card and code fields, and frames from other sites, are cut out of the picture on your computer, before anything is sent. At first they can only point. If you give them control, it is for that one site: it ends when you open another, it isn't offered on bank and payment pages BrAIn recognises, downloads are off, and buttons that say they pay, delete, send or change how an account is protected wait for your own click. BrAIn goes by the words on a button, so watch what your helper does. No website and no AI agent can start a session or say yes for you.</p><p>They do see whatever else is on that page, so let in only someone you know. If somebody contacts <b style="color:var(--ink)">you</b> about a problem with your computer, your bank or an account and wants a link, it's a scam.</p></div></details>
       <details><summary>What are profiles?</summary><div class="ans"><p>A separate you for work, home or a client. Each profile has its own sign-ins and cookies, saved passwords, history, bookmarks, site scripts, camera and microphone choices, settings and colour, and opens in a window of its own; several can be open at once. Make them on <code>about:profiles</code>, switch with the round button in the toolbar, or use <code>brain --profile Work</code> from the command line. On macOS, extra profiles need macOS 14 (Sonoma) or newer.</p></div></details>
       <details><summary>Can I use it on a server, or from a terminal?</summary><div class="ans"><p>Yes. The program is also a command line: <code>brain open</code>, <code>read</code>, <code>snap</code>, <code>click</code>, <code>type</code>, <code>shot</code> and more drive the running browser and start one when none is running. On a Linux server without a display it brings its own invisible screen (install <code>xvfb</code>), keeps running after you log out, and <code>brain view</code> shows it live in your terminal: full pictures in kitty, Ghostty, WezTerm and iTerm2, the page's text as real characters everywhere else. On a Mac the app adds the <code>brain</code> command itself, and <code>brain view</code> runs BrAIn with no window, in your Terminal. Sites that challenge data-centre addresses still do; you solve those yourself in the view.</p></div></details>
       <details><summary>Does it run on Linux — and what if the window is blank?</summary><div class="ans"><p>Yes: x64 and arm64, on X11 and Wayland, with the same toolbar, tabs and MCP tools as on macOS. It needs GTK&nbsp;3 and WebKitGTK&nbsp;4.1 (<code>libwebkit2gtk-4.1-0 libgtk-3-0 libnotify4 libsecret-1-0</code> on Debian and Ubuntu). <code>install.sh</code> in the archive installs it for you alone, without root, and the app then updates itself. If the window comes up blank or black (seen with some NVIDIA setups), start it with <code>WEBKIT_DISABLE_DMABUF_RENDERER=1 brain</code>; if something misbehaves on Wayland, <code>GDK_BACKEND=x11 brain</code> runs it through XWayland. Linux is new, so please report what you find.</p></div></details>
@@ -557,7 +593,7 @@
     <div class="fc">
       <div><a class="logo" href="#top"><img src="assets/logo.png" alt="" width="30" height="30"><span>BrAIn</span></a><p style="margin:14px 0 0;max-width:340px">The browser that remembers — and the first one your AI can actually use.</p></div>
       <div style="display:flex;gap:48px;flex-wrap:wrap">
-        <div><b style="color:var(--ink)">Product</b><br><a href="#features">Features</a><br><a href="#rewind">Rewind</a><br><a href="#speed">Benchmarks</a><br><a href="#download">Download</a></div>
+        <div><b style="color:var(--ink)">Product</b><br><a href="#features">Features</a><br><a href="#rewind">Rewind</a><br><a href="#help">Get help</a><br><a href="#speed">Benchmarks</a><br><a href="#download">Download</a></div>
         <div><b style="color:var(--ink)">Project</b><br><a href="https://github.com/GranTurismo/BrAIn" rel="noopener">GitHub</a><br><a href="changelog.html">Changelog</a><br><a href="https://github.com/GranTurismo/BrAIn/issues" rel="noopener">Report an issue</a><br><a href="https://github.com/GranTurismo/BrAIn/releases" rel="noopener">Releases</a></div>
       </div>
     </div>
@@ -565,6 +601,6 @@
   </div>
 </footer>
 <div id="toast" role="status"></div>
-<script src="assets/app.js?v=9"></script>
+<script src="assets/app.js?v=10"></script>
 </body>
 </html>

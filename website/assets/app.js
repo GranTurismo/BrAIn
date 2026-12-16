@@ -621,6 +621,84 @@ function Scrubber(track, fill, thumb, ticksEl, onChange) {
   reset();
 })();
 
+/* ------------------------------------------------------------------ Get help: one link, two screens (simulation of the toolbar cards in chrome.js and of website/help) */
+(function helpDemo() {
+  const stage = $('#hxStage'); if (!stage) return;
+  const win = $('#hxWin'), mine = $('#hxMine'), theirs = $('#hxTheirs'), card = $('#hxCard'), phone = $('#hxPhone'), ptr = $('#hxPtr'), me = $('#hxMe'), tap = $('#hxTap'), who = $('#hxWho'), step = $('#hxStep');
+  const LOCK = '<svg viewBox="0 0 16 16"><rect x="3.2" y="7" width="9.6" height="6.6" rx="1.8"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7"/></svg>Private';
+  const doc = helper => `<div class="hx-doc"><h5>Water bill</h5><label>Meter reading<span class="in" data-f="meter"></span></label><label>Account number<span class="in${helper ? ' lock' : ''}">${helper ? LOCK : '40 118 223'}</span></label><span class="pay" data-f="pay">Pay €41.20</span></div>`;
+  const CARDS = {
+    link: '<b>Get help with a tab</b>Send this link to someone you trust.<span class="lk">brain.gtgroup.dev/help/#q7Vd2…</span><span class="bt"><span>Cancel</span><span class="y">Copy link</span></span>',
+    ask: '<b>Nino wants to help you</b>Ask them for their number. It must be<span class="cd">37 16</span><span class="bt"><span>Don’t allow</span><span class="y">Allow</span></span>',
+    give: '<b>Let Nino click and type?</b>Only on water.example. Paying, deleting and sending still need your own click.<span class="bt"><span>Not now</span><span class="y">Give control</span></span>',
+    only: '<b>Only you can press this</b>“Pay €41.20” looks like a payment. If it’s what you want, press it yourself on the page.',
+  };
+  let run = 0, seen = false, visible = false, waiting = false;
+  const f = (root, k) => $(`[data-f=${k}]`, root);
+  const at = (el, box, fx = .5, fy = .5) => { const r = el.getBoundingClientRect(), b = box.getBoundingClientRect(); return [r.left - b.left + r.width * fx, r.top - b.top + r.height * fy]; };
+  const move = (el, [x, y]) => { el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; };
+  const show = k => { if (k) card.innerHTML = CARDS[k]; card.classList.toggle('on', !!k); };
+  const say = t => { step.textContent = t; };
+  function ring(box, [x, y]) { const r = document.createElement('i'); r.className = 'hx-ring'; r.style.left = x + 'px'; r.style.top = y + 'px'; box.appendChild(r); setTimeout(() => r.remove(), 750); }
+  function reset() {
+    stage.classList.remove('in', 'ctl'); show(null); phone.classList.remove('on'); say('');
+    mine.innerHTML = doc(false); theirs.innerHTML = '<div class="hx-num"><b>Read them this number</b><strong>37 16</strong>They press Allow when it matches.</div>';
+    who.textContent = 'Nino looking';
+    for (const el of [ptr, me, tap]) { el.style.transition = 'none'; el.style.opacity = 0; void el.offsetWidth; el.style.transition = ''; }
+    move(me, [win.clientWidth * .5, win.clientHeight * .9]);
+  }
+  const letIn = () => { stage.classList.add('in'); theirs.innerHTML = `<div class="hx-st" id="hxSt">You can point</div><div class="hx-view">${doc(true)}</div>`; };
+  const give = () => { stage.classList.add('ctl'); who.textContent = 'Nino in control'; $('#hxSt').textContent = 'You can click and type'; };
+  function still() {   // reduced motion: the moment that explains it best, without the movie
+    letIn(); give(); phone.classList.add('on'); show('only'); say('Only you can pay');
+    for (const r of [mine, theirs]) f(r, 'meter').textContent = '1284';
+    f(mine, 'pay').classList.add('mark'); ptr.style.opacity = 1; move(ptr, at(f(mine, 'pay'), win, .6, .6));
+  }
+  async function play() {
+    const my = ++run, ok = () => my === run, wait = async ms => { await sleep(ms); return ok(); };
+    waiting = false; reset();
+    if (reduce) { still(); return; }
+    // you press a button on a card, with your own mouse
+    const press = async () => {
+      const b = $('.y', card), p = at(b, win, .55, .5);
+      me.style.opacity = 1; move(me, p); if (!await wait(950)) return false;
+      b.classList.add('press'); if (!await wait(190)) return false;
+      b.classList.remove('press'); show(null); return wait(260);
+    };
+    // the helper touches something on the phone; the pointer with their name does the same on your page
+    const touch = async (k, fx = .5) => {
+      tap.style.opacity = 1; ptr.style.opacity = 1;
+      move(tap, at(f(theirs, k), phone, fx)); move(ptr, at(f(mine, k), win, fx));
+      if (!await wait(950)) return false;
+      tap.classList.remove('hit'); void tap.offsetWidth; tap.classList.add('hit'); ring(win, at(f(mine, k), win, fx)); return wait(420);
+    };
+    if (!await wait(600)) return;
+    say('You send a link'); show('link'); if (!await wait(900) || !await press()) return;
+    say('They open it'); phone.classList.add('on'); if (!await wait(1500)) return;
+    say('You let them in'); show('ask'); if (!await wait(1500) || !await press()) return;
+    letIn(); move(tap, [phone.clientWidth * .7, phone.clientHeight * .8]); move(ptr, [win.clientWidth * .5, win.clientHeight * .8]); me.style.opacity = 0; if (!await wait(800)) return;
+    say('They point'); if (!await touch('meter', .35) || !await wait(900)) return;
+    say('You give control'); show('give'); if (!await wait(1200) || !await press()) return;
+    give(); me.style.opacity = 0; if (!await wait(600)) return;
+    say('They type'); if (!await touch('meter', .35)) return;
+    for (const r of [mine, theirs]) f(r, 'meter').classList.add('on');
+    for (const c of '1284') { for (const r of [mine, theirs]) f(r, 'meter').textContent += c; if (!await wait(230)) return; }
+    if (!await wait(600)) return;
+    for (const r of [mine, theirs]) f(r, 'meter').classList.remove('on');
+    say('Only you can pay'); if (!await touch('pay', .6)) return;
+    f(mine, 'pay').classList.add('mark'); show('only'); if (!await wait(2300)) return;
+    show(null); ptr.style.opacity = tap.style.opacity = 0;
+    const pay = at(f(mine, 'pay'), win, .45, .55); me.style.opacity = 1; move(me, pay); if (!await wait(1000)) return;
+    ring(win, pay); for (const r of [mine, theirs]) { const p = f(r, 'pay'); p.classList.remove('mark'); p.classList.add('done'); p.textContent = 'Paid ✓'; }
+    say('Done'); if (!await wait(4200)) return;
+    if (visible) play(); else waiting = true;   // loop only while it is on screen
+  }
+  $('#hxReplay').addEventListener('click', play);
+  const io = new IntersectionObserver(es => { visible = es[0].isIntersecting; if (visible && (!seen || waiting)) { seen = true; play(); } }, { threshold: .35 });
+  io.observe(stage);
+  reset();
+})();
+
 /* ------------------------------------------------------------------ connect snippets */
 (function connect() {
   const code = $('#cfgCode'); if (!code) return;
