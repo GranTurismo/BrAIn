@@ -10,14 +10,47 @@ namespace BrAIn.Browser.Mac;
 /// (An earlier version posted CGEvents at the HID tap — the same path as hardware — which lands on whatever
 /// app is topmost at that screen point: an agent click went into the app the person was working in.)
 /// All ObjC/AppKit calls must run on the main thread.</summary>
-internal static partial class MacInput
+internal static unsafe partial class MacInput
 {
     // NSEventType
-    private const int LeftDown = 1, LeftUp = 2, RightDown = 3, RightUp = 4, Moved = 5, OtherDown = 25, OtherUp = 26;
+    private const int LeftDown = 1, LeftUp = 2, RightDown = 3, RightUp = 4, Moved = 5, LeftDragged = 6, OtherDown = 25, OtherUp = 26;
     private const int BtnRight = 1, BtnOther = 2;
 
     [LibraryImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
     private static partial IntPtr SendPointRetObj(IntPtr recv, IntPtr sel, MacWindow.CGPoint p);
+    [LibraryImport("/usr/lib/libobjc.A.dylib")] private static partial IntPtr class_getClassMethod(IntPtr cls, IntPtr sel);
+    [LibraryImport("/usr/lib/libobjc.A.dylib")] private static partial IntPtr method_getImplementation(IntPtr method);
+    [LibraryImport("/usr/lib/libobjc.A.dylib")] private static partial IntPtr method_setImplementation(IntPtr method, IntPtr imp);
+
+    // WebKit does not take a mouse event's "buttons" (which buttons are down; 1 = left) from the event: it asks
+    // +[NSEvent pressedMouseButtons], the state of the real mouse. A drag of ours would then reach the page as moves with no
+    // button held (buttons 0), and a slider or puzzle that checks for the button would not move. So while one of our drags
+    // holds the button, the answer includes the left button too. Only until the drag ends, and never longer than a few
+    // seconds (a drag that somehow never ended must not leave the person's own mouse looking pressed).
+    private static long _heldUntil;
+    private static IntPtr _pressedOrig;
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+    private static nuint PressedButtons(IntPtr cls, IntPtr sel)
+    {
+        var orig = _pressedOrig;
+        nuint real = orig != IntPtr.Zero ? ((delegate* unmanaged[Cdecl]<IntPtr, IntPtr, nuint>)orig)(cls, sel) : 0;
+        return Environment.TickCount64 < Volatile.Read(ref _heldUntil) ? real | 1 : real;
+    }
+
+    private static void HoldLeft(bool on)
+    {
+        if (on && _pressedOrig == IntPtr.Zero)
+        {
+            var m = class_getClassMethod(ObjC.GetClass("NSEvent"), ObjC.Sel("pressedMouseButtons"));
+            if (m != IntPtr.Zero)
+            {
+                _pressedOrig = method_getImplementation(m);
+                method_setImplementation(m, (IntPtr)(delegate* unmanaged[Cdecl]<IntPtr, IntPtr, nuint>)&PressedButtons);
+            }
+        }
+        Volatile.Write(ref _heldUntil, on ? Environment.TickCount64 + 5000 : 0);
+    }
 
     private static IntPtr NewEvent(IntPtr nsWindow, MacWindow.CGPoint windowPoint, int type, int clicks)
     {
@@ -25,7 +58,7 @@ internal static partial class MacInput
         return ObjC.SendMouseEvent(ObjC.GetClass("NSEvent"), ObjC.Sel(
             "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
             type, windowPoint, 0, now, (nint)MacWindow.WindowNumber(nsWindow), IntPtr.Zero, 0,
-            type == Moved ? 0 : Math.Max(1, clicks), type is LeftDown or RightDown or OtherDown ? 1f : 0f);
+            type == Moved ? 0 : Math.Max(1, clicks), type is LeftDown or RightDown or OtherDown or LeftDragged ? 1f : 0f);
     }
 
     /// <summary>Point of <paramref name="view"/> (CSS points, top-left origin) → window base coordinates.</summary>
@@ -81,6 +114,43 @@ internal static partial class MacInput
             Send(target, downSel, NewEvent(win, wp, down, n));
             Send(target, upSel, NewEvent(win, wp, up, n));
         }
+    }
+
+    /// <summary>Start of a left-button drag: moves over the point and presses, the way <see cref="Click"/> does. Returns the view
+    /// that took the press; <see cref="DragMove"/> and <see cref="DragEnd"/> send there, as AppKit sends a drag to the view
+    /// that was pressed. Main-thread only.</summary>
+    public static IntPtr DragBegin(IntPtr nsWindow, IntPtr view, double x, double y)
+    {
+        if (view == IntPtr.Zero) return IntPtr.Zero;
+        var win = ObjC.Send(view, ObjC.Sel("window")); if (win == IntPtr.Zero) win = nsWindow; if (win == IntPtr.Zero) return IntPtr.Zero;
+        var wp = ToWindow(view, x, y);
+        var target = Target(view, wp);
+        Send(target, "mouseMoved:", NewEvent(win, wp, Moved, 0));
+        ObjC.Send(win, ObjC.Sel("makeFirstResponder:"), target);
+        HoldLeft(true);
+        try { Send(target, "mouseDown:", NewEvent(win, wp, LeftDown, 1)); }
+        catch { HoldLeft(false); throw; }
+        return target;
+    }
+
+    /// <summary>The pointer moves with the left button held. Main-thread only.</summary>
+    public static void DragMove(IntPtr nsWindow, IntPtr view, IntPtr target, double x, double y)
+    {
+        if (view == IntPtr.Zero) return;
+        var win = ObjC.Send(view, ObjC.Sel("window")); if (win == IntPtr.Zero) win = nsWindow; if (win == IntPtr.Zero) return;
+        var wp = ToWindow(view, x, y);
+        HoldLeft(true);
+        Send(target != IntPtr.Zero ? target : view, "mouseDragged:", NewEvent(win, wp, LeftDragged, 1));
+    }
+
+    /// <summary>The left button is released: the end of the drag. Main-thread only.</summary>
+    public static void DragEnd(IntPtr nsWindow, IntPtr view, IntPtr target, double x, double y)
+    {
+        HoldLeft(false); // a real release reports no button down
+        if (view == IntPtr.Zero) return;
+        var win = ObjC.Send(view, ObjC.Sel("window")); if (win == IntPtr.Zero) win = nsWindow; if (win == IntPtr.Zero) return;
+        var wp = ToWindow(view, x, y);
+        Send(target != IntPtr.Zero ? target : view, "mouseUp:", NewEvent(win, wp, LeftUp, 1));
     }
 
     /// <summary>One mouse event delivered straight to the window as an NSEvent: type 5 = moved,

@@ -2,6 +2,24 @@
 
 All notable changes to BrAIn. Releases and installers: https://github.com/GranTurismo/BrAIn/releases
 
+## 1.18.0 — 2026-12-17
+
+**Scope:** **every platform** (macOS, Windows, Linux), except where a line names one. Dragging on Windows was built but
+not tried on Windows this time.
+
+### Added
+- **Agents can drag.** `browser_drag` presses, moves in small steps and releases: sliders, sortable lists and boards,
+  maps, puzzle pieces. In a terminal it is `brain drag`. Like an agent's clicks it is genuine input that stays inside
+  BrAIn: your mouse doesn't move and no other app is touched. Draggable list items (HTML5 drag and drop) are dropped on
+  their target too. Where a drag ends on a pay, delete or send button, it is checked like a click on that button.
+
+### Fixed
+- **macOS: an agent working in a window you couldn't see got half a page.** When BrAIn's window was covered, on
+  another Space or behind a full-screen app, macOS paused its pages: animations stopped at their first frame, so
+  pop-ups and puzzles that fade in never showed up in the agent's screenshots. Now pages keep running while an agent
+  works and for 90 seconds after its last action; then the usual power saving is back. A minimized window still sleeps.
+  Linux pages kept running anyway; Windows is unchanged.
+
 ## 1.17.0 — 2026-12-16
 
 **Scope:** **every platform** (macOS, Windows, Linux), except where a line names one. Windows was tested on Windows 11 in a

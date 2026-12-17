@@ -17,7 +17,7 @@ internal static class CliMain
     private static readonly HashSet<string> Commands =
     [
         "help", "start", "stop", "status", "open", "new", "back", "forward", "reload", "read", "text", "html", "snap", "find",
-        "click", "dblclick", "hover", "type", "key", "select", "check", "uncheck", "scroll", "wait", "shot", "tabs", "tab", "close",
+        "click", "dblclick", "hover", "drag", "type", "key", "select", "check", "uncheck", "scroll", "wait", "shot", "tabs", "tab", "close",
         "eval", "cookies", "url", "upload", "downloads", "view", "mcp", "tools", "call", "profiles",
     ];
 
@@ -138,6 +138,25 @@ internal static class CliMain
                 }
             case "dblclick": return Print(s.Call("browser_double_click", new() { ["element"] = Target(Need(a.FirstOrDefault(), "what to double-click")) }));
             case "hover": return Print(s.Call("browser_hover", new() { ["element"] = Target(Need(a.FirstOrDefault(), "what to hover")) }));
+            case "drag":
+                {
+                    // each end is an element (X) or a point "x,y"
+                    var steps = Option(a, "--steps");
+                    if (a.Count != 2) throw new UsageException("drag takes a start and an end: <X|x,y> <X|x,y>");
+                    var da = new System.Text.Json.Nodes.JsonObject();
+                    void End(string v, string el, string px, string py)
+                    {
+                        var xy = v.Split(',');
+                        if (xy.Length == 2 && double.TryParse(xy[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var x)
+                            && double.TryParse(xy[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var y))
+                        { da[px] = x; da[py] = y; }
+                        else da[el] = Target(v);
+                    }
+                    End(a[0], "from", "fromX", "fromY");
+                    End(a[1], "to", "toX", "toY");
+                    if (steps is not null) da["steps"] = int.Parse(steps);
+                    return Print(s.Call("browser_drag", da));
+                }
             case "type":
                 {
                     var enter = Flag(a, "--enter");
@@ -505,6 +524,7 @@ internal static class CliMain
         ("shot", "[file.png] [--full] [--el X]", "screenshot: shown here if the terminal can, else saved"),
         ("", "", "Doing things    (X = a number from snap, visible text like \"Sign in\", or a CSS selector)"),
         ("click / dblclick / hover", "<X> | --at x,y", ""),
+        ("drag", "<X|x,y> <X|x,y> [--steps N]", "press, move, release: sliders, drag and drop, puzzles"),
         ("type", "<X> <text> [--enter]", "fill a field (just <text>: type into the focused one)"),
         ("key", "<key>", "Enter, Tab, Escape, ArrowDown, ctrl+a, …"),
         ("select", "<X> <option…>", "choose in a list"),

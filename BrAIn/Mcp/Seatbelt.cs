@@ -37,6 +37,8 @@ public sealed class Seatbelt
     private static readonly HashSet<string> Gated = new(StringComparer.OrdinalIgnoreCase)
     {
         "browser_click", "browser_double_click", "browser_click_at", "browser_press_key",
+        // a drag that starts and ends on the same button presses it like a click, so its release point is judged like one
+        "browser_drag",
     };
 
     private const RegexOptions Rx = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled;

@@ -159,6 +159,7 @@ brain read                           # the page as Markdown
 brain snap                           # what is on it; interactive parts are numbered
 brain click 12                       # …click one of them (or: brain click "Sign in", brain click css:#submit)
 brain type 7 "hello" --enter         # fill a field and press Enter
+brain drag 4 9                       # press on one thing, release on another (or points: brain drag 120,300 480,300)
 brain shot page.png                  # screenshot (no file: shown right in the terminal if it can show pictures)
 brain tabs / brain tab 2 / brain new / brain close
 brain view                           # the whole browser, live, in this terminal (see below)
@@ -309,7 +310,7 @@ an agent and yourself instead, start it once with `brain start --headless` and g
 |------|-------|
 | Navigation | `browser_navigate`, `browser_back`, `browser_forward`, `browser_reload` |
 | Page read | `browser_snapshot`, `browser_find`, `browser_describe`, `browser_listeners`, `browser_text`, `browser_html`, `browser_state` |
-| Interaction | `browser_click`, `browser_double_click`, `browser_click_at`, `browser_type`, `browser_type_text`, `browser_press_key`, `browser_hover`, `browser_scroll`, `browser_scroll_to`, `browser_select_option`, `browser_set_checked` |
+| Interaction | `browser_click`, `browser_double_click`, `browser_click_at`, `browser_drag`, `browser_type`, `browser_type_text`, `browser_press_key`, `browser_hover`, `browser_scroll`, `browser_scroll_to`, `browser_select_option`, `browser_set_checked` |
 | Waits | `browser_wait_for` (element / text / URL / readyState) |
 | Capture | `browser_screenshot` (PNG, optional element clip / full page), `browser_pdf` (Windows) |
 | Windows/tabs | `browser_tabs`, `browser_new_tab`, `browser_switch_tab`, `browser_close_tab`, `browser_window_resize`, `browser_window_state`, `browser_set_viewport`, `browser_zoom` |
@@ -661,8 +662,16 @@ variance. Notable BrAIn wins: GitHub −67%, NYT −64%, Cloudflare −43%, Forb
   it misbehaves, `--no-split` puts it back into the page (without Get help), and `BRAIN_PERTAB=0` brings back one
   shared view for all tabs. Diagnostics go to `%LOCALAPPDATA%\BrAIn\brain.log`.
 - `browser_pdf` is Windows-only (CDP `Page.printToPDF`).
-- Agent clicks (`browser_click`, `browser_click_at`) never touch your mouse or other apps: macOS hands genuine
-  (trusted) mouse events to the page's own view, Linux delivers GDK mouse events to it, Windows uses the web engine's
-  own input. The pointer does not move and BrAIn is not raised or clicked through.
+- Agent clicks and drags (`browser_click`, `browser_click_at`, `browser_drag`) never touch your mouse or other apps:
+  macOS hands genuine (trusted) mouse events to the page's own view, Linux delivers GDK mouse events to it, Windows uses
+  the web engine's own input. The pointer does not move and BrAIn is not raised or clicked through. A drag presses,
+  moves in small steps about a frame apart and releases, so sliders, sortable lists, maps and puzzle pieces follow it.
+  HTML5 drag and drop (`draggable="true"`) can't be finished by input events on any system, so for those the page gets
+  script-made drag-and-drop events instead.
+- While an AI agent is working, and for 90 seconds after its last tool call, pages keep running on macOS even when
+  nobody can see BrAIn's window (covered, on another Space, behind a full-screen app). Normally macOS treats such a
+  page as hidden: animations stop at their first frame and timers slow down, so a pop-up or puzzle that fades in never
+  appeared in the agent's screenshots. After that the usual power saving is back. A minimized window still sleeps.
+  On Linux (tested on X11) such pages keep running anyway; Windows is unchanged.
 - Linux is new: tested on Ubuntu 24.04 in a virtual desktop (X11, and Wayland without pointer input); there is
   no Touch ID (the password vault asks for your account password instead); see [Linux](#linux) for what to try when something is off.

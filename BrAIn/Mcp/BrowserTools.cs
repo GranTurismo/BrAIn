@@ -324,6 +324,68 @@ public sealed class BrowserTools(BrowserController browser)
         return $"clicked at ({x},{y}) {button} x{clicks}";
     }
 
+    [McpServerTool(Name = "browser_drag"), Description("Drag with the left mouse button: press at the start, move to the end in small steps, release. For sliders, drag-and-drop lists and boards, maps, and puzzle pieces. Start and end are each an element (from / to: its centre) or viewport coordinates (fromX,fromY / toX,toY). Delivered as genuine input like browser_click; it stays inside BrAIn (the user's mouse is not moved, no other app is touched).")]
+    public async Task<string> Drag(
+        [Description("Element to press on (its centre). Or give fromX/fromY. " + SelHelp)] string? from = null,
+        [Description("Element to release on (its centre). Or give toX/toY. " + SelHelp)] string? to = null,
+        [Description("Start X (viewport px), when no 'from' element")] double? fromX = null,
+        [Description("Start Y (viewport px)")] double? fromY = null,
+        [Description("End X (viewport px), when no 'to' element")] double? toX = null,
+        [Description("End Y (viewport px)")] double? toY = null,
+        [Description("Moves between press and release, about a frame apart (default 20: a third of a second)")] int steps = 20,
+        [Description("Tab id/prefix")] string? tab = null,
+        CancellationToken ct = default)
+    {
+        var t = ResolveTab(tab);
+        if (string.IsNullOrWhiteSpace(from) && (fromX is null || fromY is null)) return "drag: give 'from' (an element) or both fromX and fromY";
+        if (string.IsNullOrWhiteSpace(to) && (toX is null || toY is null)) return "drag: give 'to' (an element) or both toX and toY";
+        await EnsureLibAsync(t, ct);
+        double x1, y1, x2, y2;
+        if (!string.IsNullOrWhiteSpace(from))
+        {
+            // the start element is scrolled into view; the end is then measured where it is, so the start stays put
+            var r = await browser.EvaluateAsync($"window.__brain.rect({Js(from)})", false, t, ct);
+            if (Centre(r) is not { } c) return $"drag: element not found or not visible: {from}";
+            (x1, y1) = c;
+        }
+        else (x1, y1) = (fromX!.Value, fromY!.Value);
+        if (!string.IsNullOrWhiteSpace(to))
+        {
+            var r = await browser.EvaluateAsync($"window.__brain.box({Js(to)})", false, t, ct);
+            if (Centre(r) is not { } c) return $"drag: element not found or not visible: {to}";
+            if (r!.Value.TryGetProperty("inView", out var iv) && iv.ValueKind == JsonValueKind.False)
+                return $"drag: {to} is outside the visible part of the page from where the drag starts. Scroll so both ends are visible, or give toX/toY.";
+            (x2, y2) = c;
+        }
+        else (x2, y2) = (toX!.Value, toY!.Value);
+        if (!double.IsFinite(x1) || !double.IsFinite(y1) || !double.IsFinite(x2) || !double.IsFinite(y2)) return "drag: the coordinates must be numbers";
+        steps = Math.Clamp(steps, 1, 200);
+
+        var driver = await browser.DriverOrThrowAsync(t, ct);
+        // the visible cursor goes to the start, then travels with the drag
+        await browser.AgentCursorAsync(t, x1, y1, CursorAct.Move, null, ct);
+        _ = browser.AgentCursorAsync(t, x2, y2, CursorAct.Move, null, CancellationToken.None);
+        var src = await browser.EvaluateAsync(FormattableString.Invariant($"window.__brain.dndSource({x1},{y1})"), false, t, ct);
+        if (src is { ValueKind: JsonValueKind.True })
+        {
+            // an HTML5 draggable: no input event can finish that drag, the page gets the drag-and-drop events themselves
+            var d = await browser.EvaluateTextAsync(FormattableString.Invariant($"window.__brain.dndAt({x1},{y1},{x2},{y2},{steps})"), t, ct);
+            return FormattableString.Invariant($"dragged from ({x1:0.#},{y1:0.#}) to ({x2:0.#},{y2:0.#}) as HTML5 drag and drop (the start is a draggable element; the page gets script-made drag events): {d}");
+        }
+        await driver.DragAsync(x1, y1, x2, y2, steps, ct);
+        var how = driver.SupportsRealInput ? "real input" : "script-made events";
+        return FormattableString.Invariant($"dragged from ({x1:0.#},{y1:0.#}) to ({x2:0.#},{y2:0.#}) in {steps} steps ({how}). Take a screenshot or snapshot to see the result.");
+
+        static (double, double)? Centre(JsonElement? r)
+        {
+            if (r is not { ValueKind: JsonValueKind.Object } o) return null;
+            double V(string n) => o.TryGetProperty(n, out var p) && p.ValueKind == JsonValueKind.Number ? p.GetDouble() : double.NaN;
+            var (x, y, w, h) = (V("x"), V("y"), V("w"), V("h"));
+            if (!(w > 0) || !(h > 0)) return null;
+            return (x + w / 2, y + h / 2);
+        }
+    }
+
     [McpServerTool(Name = "browser_double_click"), Description("Double-click an element.")]
     public async Task<string> DoubleClick(
         [Description(SelHelp)] string element,

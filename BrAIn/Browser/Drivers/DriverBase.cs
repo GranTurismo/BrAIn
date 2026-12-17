@@ -169,6 +169,13 @@ public abstract class DriverBase : IBrowserDriver
         await EvalVoidAsync($"window.__brain.hover({Json(x)},{Json(y)})", ct);
     }
 
+    /// <summary>Script-made fallback: pointer and mouse events (not trusted) along the same path.</summary>
+    public virtual async Task DragAsync(double x1, double y1, double x2, double y2, int steps, CancellationToken ct)
+    {
+        await EnsureLibAsync(ct);
+        await EvaluateAsync($"window.__brain.dragAt({Json(x1)},{Json(y1)},{Json(x2)},{Json(y2)},{steps})", true, ct);
+    }
+
     public virtual async Task MouseWheelAsync(double deltaX, double deltaY, CancellationToken ct)
     {
         await EnsureLibAsync(ct);

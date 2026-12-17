@@ -513,6 +513,15 @@ internal static class ActivityRecorder
             if (!double.TryParse(args["y"]?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var y)) return null;
             call = FormattableString.Invariant($"window.__brain.riskAt({x},{y})");
         }
+        else if (tool.Equals("browser_drag", StringComparison.OrdinalIgnoreCase))
+        {
+            // where the button is released: a press and release on one button is a click on it
+            if (args["to"]?.ToString() is { Length: > 0 } dto) call = $"window.__brain.risk({JsonSerializer.Serialize(dto)})";
+            else if (double.TryParse(args["toX"]?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var dx)
+                     && double.TryParse(args["toY"]?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var dy))
+                call = FormattableString.Invariant($"window.__brain.riskAt({dx},{dy})");
+            else return null;
+        }
         else if (tool.Equals("browser_press_key", StringComparison.OrdinalIgnoreCase)) call = "window.__brain.riskKey()";
         else if (args["element"]?.ToString() is { Length: > 0 } el) call = $"window.__brain.risk({JsonSerializer.Serialize(el)})";
         else return null;

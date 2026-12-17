@@ -58,6 +58,33 @@ public sealed class WebKitDriver : DriverBase
             NativeShell.RealClick(Tab, view, x, y, CgButton(button), Math.Clamp(clickCount, 1, 2))), ct);
     }
 
+    /// <summary>Real drag (macOS NSEvents / Linux GDK events into the page's view, like <see cref="ClickAtAsync"/>): the press,
+    /// each move and the release are separate turns of the UI thread about a frame apart, so the page sees a hand-made drag.</summary>
+    public override async Task DragAsync(double x1, double y1, double x2, double y2, int steps, CancellationToken ct)
+    {
+        var view = _webview;
+        if (view == IntPtr.Zero) { await base.DragAsync(x1, y1, x2, y2, steps, ct); return; }
+        var target = IntPtr.Zero;
+        var pressed = false;
+        try
+        {
+            await Task.Run(() => Controller.InvokeOnUi(() => target = NativeShell.RealDragBegin(Tab, view, x1, y1)), ct);
+            pressed = true;
+            for (var i = 1; i <= steps; i++)
+            {
+                await Task.Delay(16, ct);
+                double f = (double)i / steps, x = x1 + (x2 - x1) * f, y = y1 + (y2 - y1) * f;
+                await Task.Run(() => Controller.InvokeOnUi(() => NativeShell.RealDragMove(Tab, view, target, x, y)), ct);
+            }
+            await Task.Delay(30, ct);
+        }
+        finally
+        {
+            // never leave the page with a button held down, cancelled or not
+            if (pressed) Controller.InvokeOnUi(() => NativeShell.RealDragEnd(Tab, view, target, x2, y2));
+        }
+    }
+
     public override Task MouseMoveAsync(double x, double y, CancellationToken ct)
     {
         var view = _webview;

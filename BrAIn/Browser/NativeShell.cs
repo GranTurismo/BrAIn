@@ -68,6 +68,13 @@ internal static class NativeShell
         if (OnMac) Mac.WkTabs.SetWindowBackground(win); else Linux.LinuxWindow.SetBackground(win);
     }
 
+    /// <summary>Keeps every page running as if shown (<paramref name="on"/>) or gives WebKit its usual saving back
+    /// (BrowserController.Awake.cs). macOS; elsewhere nothing to do.</summary>
+    internal static void PagesAwake(bool on, IEnumerable<IntPtr> tabViews)
+    {
+        if (OnMac) Mac.WkAwake.SetAll(tabViews, on);
+    }
+
     /// <summary>Gives the download machinery the controller (its download list and data folder).</summary>
     internal static void InstallDownloads(IntPtr view, BrowserController ctl)
     {
@@ -306,6 +313,33 @@ internal static class NativeShell
         // at the keyboard stays put (see MacInput) — an agent click must never land in whatever app they are using
         if (OnMac) Mac.MacInput.Click(Mac.MacWindow.WindowByNumber(tab.MacWindowNumber), view, x, y, button, clickCount, from);
         else Linux.LinuxInput.Click(Linux.LinuxWindow.WindowByNumber(tab.MacWindowNumber), view, x, y, button, clickCount);
+    }
+
+    // A left-button drag in three parts (macOS and Linux; Windows drags through CDP in CdpDriver). Like RealClick the events go to
+    // the page's own view only: the pointer of the person at the keyboard stays put and no other app is touched.
+
+    /// <summary>Moves over (x,y) and presses. Returns the view that took the press: every later part goes there.</summary>
+    internal static IntPtr RealDragBegin(BrowserTab tab, IntPtr view, double x, double y)
+    {
+        (x, y) = ToView(view, x, y);
+        return OnMac ? Mac.MacInput.DragBegin(Mac.MacWindow.WindowByNumber(tab.MacWindowNumber), view, x, y)
+                     : Linux.LinuxInput.DragBegin(view, x, y);
+    }
+
+    /// <summary>Moves to (x,y) with the button held.</summary>
+    internal static void RealDragMove(BrowserTab tab, IntPtr view, IntPtr target, double x, double y)
+    {
+        (x, y) = ToView(view, x, y);
+        if (OnMac) Mac.MacInput.DragMove(Mac.MacWindow.WindowByNumber(tab.MacWindowNumber), view, target, x, y);
+        else Linux.LinuxInput.DragMove(view, x, y);
+    }
+
+    /// <summary>Releases the button at (x,y).</summary>
+    internal static void RealDragEnd(BrowserTab tab, IntPtr view, IntPtr target, double x, double y)
+    {
+        (x, y) = ToView(view, x, y);
+        if (OnMac) Mac.MacInput.DragEnd(Mac.MacWindow.WindowByNumber(tab.MacWindowNumber), view, target, x, y);
+        else Linux.LinuxInput.DragEnd(view, x, y);
     }
 
     internal static void RealMove(BrowserTab tab, IntPtr view, double x, double y)

@@ -593,6 +593,29 @@ public sealed class CdpDriver : DriverBase
             new { type = "mouseMoved", x, y }, ct);
     }
 
+    public override async Task DragAsync(double x1, double y1, double x2, double y2, int steps, CancellationToken ct)
+    {
+        var session = _session!;
+        await session.SendAsync("Input.dispatchMouseEvent", new { type = "mouseMoved", x = x1, y = y1 }, ct);
+        await session.SendAsync("Input.dispatchMouseEvent", new { type = "mousePressed", x = x1, y = y1, button = "left", buttons = 1, clickCount = 1 }, ct);
+        try
+        {
+            for (var i = 1; i <= steps; i++)
+            {
+                await Task.Delay(16, ct);
+                double f = (double)i / steps;
+                await session.SendAsync("Input.dispatchMouseEvent",
+                    new { type = "mouseMoved", x = x1 + (x2 - x1) * f, y = y1 + (y2 - y1) * f, button = "left", buttons = 1 }, ct);
+            }
+            await Task.Delay(30, ct);
+        }
+        finally
+        {
+            // never leave the page with a button held down, cancelled or not
+            await session.SendAsync("Input.dispatchMouseEvent", new { type = "mouseReleased", x = x2, y = y2, button = "left", buttons = 0, clickCount = 1 }, CancellationToken.None);
+        }
+    }
+
     public override async Task MouseWheelAsync(double deltaX, double deltaY, CancellationToken ct)
     {
         await _session!.SendAsync("Input.dispatchMouseEvent",

@@ -91,7 +91,7 @@ public sealed class FlowService
     public static readonly string[] AllowedTools =
     {
         "browser_navigate", "browser_back", "browser_forward", "browser_reload",
-        "browser_click", "browser_click_at", "browser_double_click", "browser_hover",
+        "browser_click", "browser_click_at", "browser_double_click", "browser_hover", "browser_drag",
         "browser_type", "browser_type_text", "browser_press_key", "browser_select_option",
         "browser_set_checked", "browser_scroll", "browser_scroll_to", "browser_wait_for",
         "browser_text", "browser_evaluate", "browser_new_tab", "browser_switch_tab", "browser_upload",
@@ -101,7 +101,7 @@ public sealed class FlowService
     private static readonly HashSet<string> SettleAfter = new(StringComparer.OrdinalIgnoreCase)
     {
         "browser_navigate", "browser_back", "browser_forward", "browser_reload", "browser_click",
-        "browser_double_click", "browser_press_key", "browser_new_tab", "browser_select_option", "browser_click_at",
+        "browser_double_click", "browser_press_key", "browser_new_tab", "browser_select_option", "browser_click_at", "browser_drag",
     };
 
     private static readonly JsonSerializerOptions FileJson = new()

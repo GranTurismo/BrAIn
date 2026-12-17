@@ -75,6 +75,21 @@ internal static unsafe class LinuxInput
         }
     }
 
+    /// <summary>Start of a left-button drag: moves over the point and presses. Returns the view (the press has no other
+    /// target here: every event goes to the view's own GDK window). Main thread only.</summary>
+    public static IntPtr DragBegin(IntPtr view, double x, double y)
+    {
+        Dispatch(view, Gtk.EvMotion, x, y, 0, 0, Now());
+        Dispatch(view, Gtk.EvButtonPress, x, y, 0, 1, Now());
+        return view;
+    }
+
+    /// <summary>The pointer moves with the left button held (the state carries Button1Mask, as a real drag does). Main thread only.</summary>
+    public static void DragMove(IntPtr view, double x, double y) => Dispatch(view, Gtk.EvMotion, x, y, Button1Mask, 0, Now());
+
+    /// <summary>The left button is released: the end of the drag. Main thread only.</summary>
+    public static void DragEnd(IntPtr view, double x, double y) => Dispatch(view, Gtk.EvButtonRelease, x, y, Button1Mask, 1, Now());
+
     /// <summary>One mouse event: type 5 = moved, 1 = left down, 2 = left up (the macOS numbering). Main thread only.</summary>
     public static void SendMouseEvent(IntPtr win, IntPtr view, double x, double y, int type)
     {

@@ -98,10 +98,8 @@ internal static partial class WkDownloads
     {
         _ctl = ctl;
         _mgr = ctl.Downloads;
-#if BRAIN_TEST // the test window is behind whatever the person at this Mac is doing: let the page draw all the same
-        if (ObjC.SendBool(webview, ObjC.Sel("respondsToSelector:"), ObjC.Sel("_setWindowOcclusionDetectionEnabled:")) != 0)
-            ObjC.Send(webview, ObjC.Sel("_setWindowOcclusionDetectionEnabled:"), IntPtr.Zero);
-#endif
+        // a view set up while an agent works runs like the others (test builds: always, their window is behind the person's work)
+        WkAwake.Set(webview, ctl.PagesAwake);
 
         // The shared WKDownloadDelegate object (weak property — keep rooted).
         if (_dlDelegate == IntPtr.Zero)

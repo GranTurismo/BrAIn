@@ -63,6 +63,8 @@ public interface IBrowserDriver : IAsyncDisposable
 
     Task ClickAtAsync(double x, double y, MouseButton button, int clickCount, CancellationToken ct);
     Task MouseMoveAsync(double x, double y, CancellationToken ct);
+    /// <summary>Left-button drag: press at (x1,y1), move to (x2,y2) in <paramref name="steps"/> moves about a frame apart, release.</summary>
+    Task DragAsync(double x1, double y1, double x2, double y2, int steps, CancellationToken ct);
     Task MouseWheelAsync(double deltaX, double deltaY, CancellationToken ct);
     Task KeyPressAsync(string key, KeyModifiers modifiers, CancellationToken ct);
     Task InsertTextAsync(string text, CancellationToken ct);

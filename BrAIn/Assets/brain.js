@@ -3,7 +3,7 @@
  * Windows, or on-demand eval on macOS). Exposes window.__brain.
  * Element refs are data-brain-ref attributes assigned during snapshots. */
 (function () {
-    if (window.__brain && window.__brain.v === 6) return;
+    if (window.__brain && window.__brain.v === 7) return;
 
     // The host's messages carry a per-view secret that only this script's closure holds (WkTabs.ShimFor): a handle taken now, before any page
     // script runs, and removed from window right after the library bundle. Without it (older embeds, the fallback injection) the plain bridge is used.
@@ -866,6 +866,84 @@
         if (!p || !p.got) return null;
         p.got.changed = pageSig() !== p.sig;
         return p.got;
+    }
+
+    // Where an element is now, without scrolling to it (rect() scrolls it into view).
+    function box(sel) {
+        var el = resolve(sel);
+        if (!el) return null;
+        var r = el.getBoundingClientRect();
+        return { x: r.x, y: r.y, w: r.width, h: r.height, inView: r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth };
+    }
+
+    // HTML5 drag and drop (an element with draggable="true"): the system's drag session follows the real mouse only, so
+    // a drag made of input events starts it (dragstart) but never drops anything. Here the page gets the whole sequence
+    // instead, with one shared DataTransfer: dragstart, dragenter/dragover/dragleave along the path, drop, dragend.
+    function dndSource(x, y) {
+        var el = document.elementFromPoint(x, y);
+        return !!(el && el.closest && el.closest('[draggable="true"]'));
+    }
+    function dndAt(x1, y1, x2, y2, steps) {
+        var at0 = document.elementFromPoint(x1, y1), src = at0 && at0.closest && at0.closest('[draggable="true"]');
+        if (!src) return Promise.resolve({ dnd: false });
+        var dt = null;
+        try { dt = new DataTransfer(); } catch (e) { }
+        function fire(el, type, x, y) {
+            var e;
+            try { e = new DragEvent(type, { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, dataTransfer: dt }); }
+            catch (err) {
+                e = new MouseEvent(type, { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y });
+                try { Object.defineProperty(e, 'dataTransfer', { value: dt }); } catch (e2) { }
+            }
+            return el.dispatchEvent(e);   // false: a handler called preventDefault()
+        }
+        if (!fire(src, 'dragstart', x1, y1)) return Promise.resolve({ dnd: true, started: false });   // the page refused the drag
+        var n = Math.max(1, steps | 0), over = null, accepted = false;
+        return new Promise(function (done) {
+            var i = 0;
+            (function step() {
+                i++;
+                var f = i / n, x = x1 + (x2 - x1) * f, y = y1 + (y2 - y1) * f;
+                var at = document.elementFromPoint(x, y) || document.body;
+                if (at !== over) { if (over) fire(over, 'dragleave', x, y); fire(at, 'dragenter', x, y); over = at; }
+                fire(src, 'drag', x, y);
+                accepted = !fire(at, 'dragover', x, y);   // a drop target says yes by cancelling dragover
+                if (i < n) { setTimeout(step, 16); return; }
+                if (accepted) fire(at, 'drop', x2, y2); else fire(at, 'dragleave', x2, y2);
+                fire(src, 'dragend', x2, y2);
+                done({ dnd: true, started: true, dropped: accepted, on: describe(at) });
+            })();
+        });
+    }
+
+    // Script-made left-button drag, the fallback where the host has no real input: pointer and mouse events
+    // along the path, about a frame apart. Pages that only trust real input ignore these.
+    function dragAt(x1, y1, x2, y2, steps) {
+        var n = Math.max(1, steps | 0);
+        var el = document.elementFromPoint(x1, y1) || document.body;
+        function held(t, type, x, y) {
+            t.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0, buttons: 1 }));
+        }
+        firePointer(el, 'pointerover', x1, y1, 0);
+        fireMouse(el, 'mouseover', x1, y1, 0);
+        fireMouse(el, 'mousemove', x1, y1, 0);
+        firePointer(el, 'pointerdown', x1, y1, 0);
+        fireMouse(el, 'mousedown', x1, y1, 0, 1);
+        return new Promise(function (done) {
+            var i = 0;
+            (function step() {
+                i++;
+                var f = i / n, x = x1 + (x2 - x1) * f, y = y1 + (y2 - y1) * f;
+                var at = document.elementFromPoint(x, y) || el;
+                firePointer(at, 'pointermove', x, y, 0);
+                held(at, 'mousemove', x, y);
+                if (i < n) { setTimeout(step, 16); return; }
+                var end = document.elementFromPoint(x2, y2) || el;
+                firePointer(end, 'pointerup', x2, y2, 0);
+                fireMouse(end, 'mouseup', x2, y2, 0, 1);
+                done(describe(end));
+            })();
+        });
     }
 
     function rect(sel) {
@@ -2305,14 +2383,14 @@
     function disarmBelt() { if (beltOff) beltOff(); return true; }
 
     window.__brain = {
-        v: 6,
+        v: 7,
         armBelt: armBelt, disarmBelt: disarmBelt,
         snapshot: snapshot, resolve: resolve, queryAll: queryAll, clickWatch: clickWatch, clickResult: clickResult, focusInfo: focusInfo, focusRect: focusRect,
         click: click, clickAt: clickAt, dblclick: dblclick, hover: hover,
         fill: fill, insertText: insertText, pressKey: pressKey,
         setChecked: setChecked, selectOption: selectOption,
         wheel: wheel, scrollTo: scrollTo, scrollPage: scrollPage,
-        text: text, html: html, describe: describeSel, rect: rect,
+        text: text, html: html, describe: describeSel, rect: rect, box: box, dragAt: dragAt, dndSource: dndSource, dndAt: dndAt,
         getCookies: getCookies, setCookie: setCookie, deleteCookie: deleteCookie,
         exists: exists, textIncludes: textIncludes, urlMatches: urlMatches,
         installConsoleHook: installConsoleHook, networkLog: networkLog,

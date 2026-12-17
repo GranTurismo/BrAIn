@@ -59,7 +59,7 @@ public sealed partial class BrowserController
     {
         "browser_click", "browser_click_at", "browser_double_click", "browser_hover", "browser_type",
         "browser_type_text", "browser_press_key", "browser_select_option", "browser_set_checked",
-        "browser_scroll", "browser_scroll_to", "browser_upload",
+        "browser_scroll", "browser_scroll_to", "browser_upload", "browser_drag",
     };
     private int _agInputBusy;
     private long _agInputAt;
