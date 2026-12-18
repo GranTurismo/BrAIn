@@ -4,7 +4,7 @@ With no AI app the pill only says the MCP server is ready. With Claude Desktop (
 builds) and Claude Code (a stand-in `claude` command in ~/.local/bin) it offers "Connect to Claude"; with Codex (~/.codex) and Devin
 Desktop (~/.config/devin) as well, "Connect your AI". One click writes each app's settings (Claude Code through
 `claude mcp add --scope user brain -- /app/BrAIn mcp`; Codex's config.toml keeping what was there). Choose lists the apps with a switch
-each: switching Devin off takes out only BrAIn's entry. The entry written is then used the way the apps would: `/app/BrAIn mcp`
+each: switching Devin off takes out only BrAIn's entry; Antigravity CLI (~/.gemini/config, not the Gemini CLI's ~/.gemini) keeps its other servers and keys. The entry written is then used the way the apps would: `/app/BrAIn mcp`
 attaches to the BrAIn that is open and sees its tabs. A settings file that is not JSON is left alone, and a web page cannot make BrAIn
 change anything.
 """
@@ -16,6 +16,7 @@ HOME = os.path.expanduser('~')
 DCFG = f'{HOME}/.config/Claude/claude_desktop_config.json'
 CODEX = f'{HOME}/.codex/config.toml'
 DEVIN = f'{HOME}/.config/devin/mcp_config.json'
+AGY = f'{HOME}/.gemini/config/mcp_config.json'
 CLI = f'{HOME}/.local/bin/claude'
 CALLS = f'{HOME}/claude-calls.log'
 
@@ -138,15 +139,41 @@ c.call('click', element='#mcpb')
 settle(c)
 check('Try again leaves Codex alone: it was switched off', open(CODEX).read() == CODEX0, repr(open(CODEX).read()))
 
+# Antigravity CLI (Google's successor to the Gemini CLI): ~/.gemini alone is the Gemini CLI's folder, ~/.gemini/config is Antigravity's.
+# Its mcp_config.json keeps its other servers and its top-level keys (permissions) when BrAIn goes in and out.
+AGY0 = {'mcpServers': {'other': {'serverUrl': 'https://example.com/mcp'}}, 'permissions': {'allow': ['x'], 'ask': [], 'deny': []}}
+os.makedirs(f'{HOME}/.gemini', exist_ok=True)
+open(f'{HOME}/.gemini/settings.json', 'w').write('{}\n')
+home(c)
+c.call('click', element='#mcpc')
+time.sleep(0.5)
+ids = [x[0] for x in rows(c)]
+check("~/.gemini alone is the Gemini CLI: listed as that, not as Antigravity", 'gemini' in ids and 'antigravity' not in ids, ids)
+os.makedirs(os.path.dirname(AGY), exist_ok=True)
+json.dump(AGY0, open(AGY, 'w'), indent=2)
+home(c)
+c.call('click', element='#mcpc')
+time.sleep(0.5)
+r = {x[0]: x for x in rows(c)}
+check('with ~/.gemini/config: Antigravity CLI is listed, off', r.get('antigravity', [None, None])[1] == 'false', r.get('antigravity'))
+c.call('click', element='#ail .sw[data-id="antigravity"]')
+settle(c)
+d = jload(AGY)
+check("switching it on adds BrAIn; the other server and the permissions block stay",
+      d == {'mcpServers': {**AGY0['mcpServers'], 'brain': {'command': '/app/BrAIn', 'args': ['mcp']}}, 'permissions': AGY0['permissions']}, d)
+c.call('click', element='#ail .sw[data-id="antigravity"]')
+settle(c)
+check("switching it off takes only BrAIn's entry out", jload(AGY) == AGY0, jload(AGY))
+
 # a web page cannot make BrAIn change anything
 os.remove(DEVIN)
 os.remove(DCFG)
 start_site()
 c.call('navigate', url=SITE + '/index.html')
 time.sleep(1)
-c.js("['aiadd','aiset:devin:1','aiset:codex:1'].forEach(function(m){try{window.external.sendMessage('brain:'+m)}catch(e){}"
+c.js("['aiadd','aiset:devin:1','aiset:codex:1','aiset:antigravity:1'].forEach(function(m){try{window.external.sendMessage('brain:'+m)}catch(e){}"
      " try{window.webkit.messageHandlers.photinointerop.postMessage('brain:'+m)}catch(e){}}); 1")
 time.sleep(3)
-check('a web page sending the connect commands changes nothing', not os.path.exists(DEVIN) and not os.path.exists(DCFG) and open(CODEX).read() == CODEX0)
+check('a web page sending the connect commands changes nothing', not os.path.exists(DEVIN) and not os.path.exists(DCFG) and open(CODEX).read() == CODEX0 and jload(AGY) == AGY0)
 c.close()
 finish()

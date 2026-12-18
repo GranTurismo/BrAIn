@@ -2,6 +2,25 @@
 
 All notable changes to BrAIn. Releases and installers: https://github.com/GranTurismo/BrAIn/releases
 
+## 1.19.0 — 2026-12-18
+
+**Scope:** **every platform** (macOS, Windows, Linux). Tried on macOS and Linux; Windows was built but not run this time.
+
+### Added
+- **BrAIn tells you when an update is waiting.** A few seconds after it starts, BrAIn looks for a newer release by itself.
+  When there is one it can install, a card appears at the top right of the window: **Update now** downloads, verifies and
+  installs it, then restarts BrAIn; **Later** closes the card and it comes back the next time BrAIn starts. Before, the
+  check only put a *NEW* badge in the menu. You see nothing when you are up to date, offline, or on a build that can't
+  update itself.
+- **Connect your AI: Antigravity CLI.** Google's Antigravity CLI (`agy`, which took over from the Gemini CLI) is now one of
+  the apps the button connects, with its own switch next to Gemini CLI. BrAIn adds itself to
+  `~/.gemini/config/mcp_config.json` and leaves everything else in that file (your other servers, permissions) as it was;
+  a `brain` server you set up yourself is never replaced.
+
+### Fixed
+- **An update card on screen no longer vanishes when the page changes behind it.** It was drawn only from the one message
+  that raised it, so a new page loaded in the in-page toolbar mode (`--no-split`) wiped it.
+
 ## 1.18.0 — 2026-12-17
 
 **Scope:** **every platform** (macOS, Windows, Linux), except where a line names one. Dragging on Windows was built but

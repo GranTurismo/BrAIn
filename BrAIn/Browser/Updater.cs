@@ -19,7 +19,8 @@ namespace BrAIn.Browser;
 /// for state through <see cref="View"/> and acts on <see cref="Changed"/>.
 ///
 /// The toolbar shows an update card while <c>show</c> is set — switched on by anything the
-/// user starts (Check for updates, Update now), never by the quiet check at launch. The card
+/// user starts (Check for updates, Update now) and by the check at launch when it finds an
+/// update that can be installed (and only then: it is silent otherwise). The card
 /// walks through checking → up to date / available → downloading (bytes + percent, cancel)
 /// → verifying → installing, and shows errors with a retry.
 /// </summary>
@@ -105,6 +106,14 @@ public sealed class Updater
             };
     }
 
+    /// <summary>The state while the card is up, else null: what a freshly mounted toolbar needs to draw the card it missed the push
+    /// for (a page that loaded after the update was found).</summary>
+    public object? ViewIfShown()
+    {
+        lock (_lock) if (!_show) return null;
+        return View();
+    }
+
     private void Set(Phase p, string? ver = null, int pct = 0, string err = "", long got = 0)
     {
         lock (_lock)
@@ -140,7 +149,9 @@ public sealed class Updater
 
     /// <summary>Ask GitHub what the latest release is. No-op if a check is already
     /// running or the last one is fresh.</summary>
-    public async Task CheckAsync(bool force, CancellationToken ct, bool user = false)
+    /// <param name="announce">The check at launch: when it finds an update that can be installed, the update card goes up by
+    /// itself (Later / Update now). Every other outcome stays quiet: up to date, no network, a build that can't update.</param>
+    public async Task CheckAsync(bool force, CancellationToken ct, bool user = false, bool announce = false)
     {
         bool run;
         lock (_lock)
@@ -210,6 +221,9 @@ public sealed class Updater
                         ? "this release's signature is not at the address BrAIn trusts, so it will not be downloaded"
                         : null;
             if (refusal is not null) { Set(Phase.Error, rel.Tag.TrimStart('v'), err: refusal); return; }
+            // Raised before Set so the one push that says "available" already carries show. _userFlow stays as it was: a later
+            // failure the user did not ask for must not pop a card open (it does once they press Update now).
+            if (announce) lock (_lock) _show = true;
             Set(Phase.Available, rel.Tag.TrimStart('v'));
         }
         catch (Exception ex)

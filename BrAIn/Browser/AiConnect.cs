@@ -15,6 +15,8 @@ namespace BrAIn.Browser;
 ///  - Codex: ~/.codex/config.toml ([mcp_servers.brain], $CODEX_HOME moves it); the ChatGPT desktop app and the Codex IDE extension
 ///    share this file.
 ///  - Gemini CLI: ~/.gemini/settings.json ("mcpServers"); `gemini mcp add -s user` when the file has comments.
+///  - Antigravity CLI (`agy`, Google's successor to the Gemini CLI): ~/.gemini/config/mcp_config.json ("mcpServers"); `agy mcp add`
+///    when the file isn't plain JSON. Google's docs give the same file for the Antigravity IDE.
 ///  - Cursor: ~/.cursor/mcp.json ("mcpServers"; Grok Build reads the same file).
 ///  - GitHub Copilot: ~/.copilot/mcp-config.json ("mcpServers", $COPILOT_HOME moves it), shared by VS Code's Copilot and Copilot CLI.
 ///  - Devin Desktop (formerly Windsurf): ~/.config/devin/mcp_config.json (%APPDATA%\devin on Windows); an older Windsurf install
@@ -167,6 +169,14 @@ internal static partial class AiConnect
         {
             var dir = Path.Combine(Home, ".gemini");
             return (Dir(dir) || FindCli("gemini", deep: false) is not null, [Path.Combine(dir, "settings.json")]);
+        }),
+        new("antigravity", "Antigravity CLI", Shape.Plain, "new Antigravity CLI sessions have it", false, null, "agy", () =>
+        {
+            // ~/.gemini is the Gemini CLI's folder too: only the config/ and antigravity-cli/ folders (or the agy command) mean Antigravity
+            var gemini = Path.Combine(Home, ".gemini");
+            var config = Path.Combine(gemini, "config");
+            return (Dir(config) || Dir(Path.Combine(gemini, "antigravity-cli")) || FindCli("agy", deep: false) is not null,
+                [Path.Combine(config, "mcp_config.json")]);
         }),
         new("cursor", "Cursor", Shape.Plain, "restart Cursor to start", true, "and Grok Build", null, () =>
         {
@@ -375,6 +385,7 @@ internal static partial class AiConnect
     {
         "codex" => ["mcp", "add", ServerName, "--", l.Command, .. l.Args],
         "gemini" => ["mcp", "add", "-s", "user", ServerName, l.Command, .. l.Args],
+        "agy" => ["mcp", "add", ServerName, "--", l.Command, .. l.Args], // flags before the name; `--` keeps the server's own arguments out of agy's
         _ => null,
     };
 
@@ -430,7 +441,7 @@ internal static partial class AiConnect
         if (!servers.ContainsKey(ServerName)) return Entry.None;
         if (servers[ServerName] is not JsonObject mine) return Entry.Stale;
         var cmd = CommandOf(mine);
-        if (cmd is null) return mine["url"] is not null || mine["httpUrl"] is not null ? Entry.Theirs : Entry.Stale;
+        if (cmd is null) return mine["url"] is not null || mine["httpUrl"] is not null || mine["serverUrl"] is not null ? Entry.Theirs : Entry.Stale;
         return Path.IsPathFullyQualified(cmd) && !File.Exists(cmd) ? Entry.Stale : Entry.Theirs;
     }
 
@@ -631,7 +642,7 @@ internal static partial class AiConnect
 
     // ---------------------------------------------------------------- the apps' commands
 
-    /// <summary>An app's command (claude, codex, gemini, copilot). deep: also the directories the login shell's PATH adds (a
+    /// <summary>An app's command (claude, codex, gemini, agy, copilot). deep: also the directories the login shell's PATH adds (a
     /// Finder-started app has a short one).</summary>
     private static string? FindCli(string name, bool deep)
     {
@@ -641,6 +652,7 @@ internal static partial class AiConnect
         {
             dirs.Add(Path.Combine(Home, ".local", "bin"));
             dirs.Add(Path.Combine(Roaming, "npm"));
+            dirs.Add(Path.Combine(LocalApp, "agy", "bin")); // Antigravity CLI's installer
         }
         else
         {

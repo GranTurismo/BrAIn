@@ -454,11 +454,12 @@ public sealed partial class BrowserController : IAsyncDisposable
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { FlushSession(freeze: true); } catch { } };
         Downloads.Changed += PushDownloads;
         Task.Run(CleanupStaleProfiles);
-        // Release check in the background; the menu badge lights up if one lands.
+        // Release check in the background shortly after launch. An update that can be installed raises the toolbar's update
+        // card (Later / Update now) and lights the menu badge; nothing else about the check is ever shown.
         _ = Task.Run(async () =>
         {
             await Task.Delay(4000);
-            try { await Updater.CheckAsync(false, CancellationToken.None); } catch { }
+            try { await Updater.CheckAsync(false, CancellationToken.None, announce: true); } catch { }
         });
     }
 
@@ -3282,6 +3283,9 @@ public sealed partial class BrowserController : IAsyncDisposable
             fc = FullControlObj(),
             wt = WatchUiState(),
             split = SplitOn,
+            // the update card, while it is up: a toolbar that mounts after the push (a page that loads once the update is
+            // found, a tab opened later) has no other way to learn it
+            upd = Updater.ViewIfShown(),
             fresh,
             src,
         });

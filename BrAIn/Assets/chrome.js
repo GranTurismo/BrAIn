@@ -9051,6 +9051,7 @@
                         state.pip = j.pip | 0;
                         state.api = j.api || null;
                         state.wt = j.wt || null;
+                        if (j.upd) state.upd = j.upd; // the update card is up: a toolbar that mounted after its push draws it too
                         takeProfile(j);
                         paintGhostTip();
                         exposeState();
@@ -9065,6 +9066,7 @@
                             paintUs(sh);
                             paintQc(sh);
                             paintFc(sh);
+                            if (j.upd) paintUpd(sh);
                             updateAddr(sh);
                             updateStar(sh);
                             var om = sh.getElementById('omni');

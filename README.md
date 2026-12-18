@@ -118,6 +118,11 @@ install `xvfb` as well, then use it through [the `brain` command](#the-brain-com
 
 ### Updating
 
+A few seconds after it starts, BrAIn looks for a newer release by itself (on every system). When there is one it can install,
+a card appears at the top right of the window with **Later** and **Update now**; **Later** closes it (the menu keeps its
+*NEW* badge, and the card comes back the next time BrAIn starts). Nothing is shown when you are up to date, offline, or on a
+build that can't update itself.
+
 A per-user install (`install.sh` without `--system`) updates itself, like the macOS and Windows builds: the toolbar
 menu's **Check for updates** (also in the command palette, `Ctrl+K`) downloads the matching `-linux-<arch>.tar.gz` from the latest
 GitHub release, verifies its SHA-256, unpacks it next to the install folder, checks that the new program starts,
@@ -232,6 +237,7 @@ your computer. **Choose** next to the button lists them with a switch for each, 
 | Claude Code | `claude mcp add --scope user brain` (`~/.claude.json` when the `claude` command can't be found) |
 | Codex, and the ChatGPT desktop app | `~/.codex/config.toml` (`[mcp_servers.brain]`) |
 | Gemini CLI | `~/.gemini/settings.json` (`gemini mcp add -s user` when the file has comments) |
+| Antigravity CLI (`agy`, Google's successor to the Gemini CLI) | `~/.gemini/config/mcp_config.json` (`agy mcp add` when the file isn't plain JSON) |
 | Cursor (and Grok Build) | `~/.cursor/mcp.json` |
 | GitHub Copilot (VS Code and Copilot CLI) | `~/.copilot/mcp-config.json` |
 | Devin Desktop (formerly Windsurf) | `~/.config/devin/mcp_config.json` (`%APPDATA%\devin` on Windows) |
