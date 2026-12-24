@@ -32,7 +32,18 @@ internal static class CliMain
             Console.SetOut(new StreamWriter(new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(1, false), FileAccess.Write, 1), new UTF8Encoding(false)) { AutoFlush = true });
             Console.SetError(new StreamWriter(new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(2, false), FileAccess.Write, 1), new UTF8Encoding(false)) { AutoFlush = true });
         }
-        else Console.OutputEncoding = new UTF8Encoding(false);
+        else
+        {
+            // Started by an AI app or a script there is no console at all (BrAIn is a windowed program), and asking for its
+            // code page then fails: the pipes get plain UTF-8 either way.
+            try { Console.OutputEncoding = new UTF8Encoding(false); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            try
+            {
+                Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
+                Console.SetError(new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
         var cmd = args[0];
         var a = args.Skip(1).ToList();
         if (OperatingSystem.IsWindows() && cmd == "view")

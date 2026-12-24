@@ -2,6 +2,51 @@
 
 All notable changes to BrAIn. Releases and installers: https://github.com/GranTurismo/BrAIn/releases
 
+## 1.21.0 — 2026-12-24
+
+**Scope:** almost all of it is **Windows**. One change is for **every platform**: full control is now on by default (see
+*Changed*). macOS and Linux are otherwise as they were.
+
+### Added
+- **Windows: one BrAIn, and your AI works in it.** Up to 1.20 every AI app started a BrAIn of its own. While your own BrAIn
+  was open, that second one could not use your saved profile, so the AI got an empty browser: signed out of everything, none
+  of your tabs. Now there is one BrAIn per profile and AI apps attach to it, as on macOS and Linux:
+  - The AI has **your sign-ins and cookies**. A tab it opens is a tab in your window, already logged in where you are.
+  - It can **use the tabs you opened yourself**: `browser_tabs` lists them all, and every tool takes a tab id.
+  - **Several AI apps at once** share the same browser.
+  - An entry made by an older version (the app runs `BrAIn.exe` with no `mcp`) now attaches too. Nothing has to be redone.
+  - When BrAIn is closed or updated, the AI app's session stays alive: its next tool call opens BrAIn again.
+- **Windows: BrAIn stays running, in the tray.** Closing the window (or its last tab) hides it; the tabs and their pages stay
+  alive. Click the tray icon to get the window back, right-click for the menu: *Open*, *New tab*, *Connect Claude and my
+  other AI apps*, *AI works without asking me first*, *Start with Windows*, *Keep running when I close the window*, *Quit*.
+  When an AI app starts working while the window is hidden, the window comes back without taking the keyboard, so you see
+  what is done in your browser. A window you have just closed stays away for two minutes.
+- **Windows: starts with Windows.** An installed BrAIn starts in the tray when you sign in. The tray menu, or Windows'
+  own *Startup apps* page, turns that off.
+- **Windows: connects itself to Claude.** The first time an installed BrAIn runs, it adds itself to Claude Desktop and Claude
+  Code when they are on the computer (reopen Claude Desktop once afterwards). *Connect your AI* on the new tab page and the
+  tray menu do the same for every other AI app, as before.
+- **Windows: starting BrAIn again** while it runs brings its window to the front (also out of the tray), and
+  `BrAIn.exe https://example.com` opens that address as a tab in it.
+- **Windows: the `brain` command.** `BrAIn.exe mcp`, `start`, `stop`, `status`, `open`, `read`, `snap`, `click`, `tabs`, `call`
+  and the rest now work on Windows. BrAIn is a windowed program, so a plain console shows their output only when it is piped
+  or redirected (`BrAIn.exe status | more`). `brain view` stays on macOS and Linux.
+
+### Changed
+- **Every platform: full control is on by default.** An AI app connected to BrAIn now acts without asking first: no card
+  before it pays, deletes, sends or uploads, its site scripts run at once and its flows are active at once. BrAIn is the
+  browser you hand to your own AI, and asking at every step was not what that is for. **This applies once to every profile,
+  also to one that had it off**; from then on your own choice stays. Turn it off with the toolbar's full control button or,
+  on Windows, in the tray menu; `BRAIN_FULL_ACCESS=0` keeps the old default. Still out of an AI's reach in every mode: your
+  saved passwords and credential files.
+- **Windows: `BrAIn.exe` started by an AI app is a bridge**, not a browser. The pre-1.21 behaviour (a BrAIn of its own for
+  that app, closed when the app disconnects) is `BrAIn.exe --standalone`.
+- **Windows: the installer** quits a running BrAIn (and the bridges AI apps hold open) before it replaces the files.
+
+### Notes
+- `BRAIN_TRAY=0` runs BrAIn without the tray: closing the window closes BrAIn, as before.
+- Other profiles' windows have no tray icon and close as before.
+
 ## 1.20.0 — 2026-12-24
 
 **Scope:** the change is for **Windows** PCs that belong to a company. macOS, Linux and other Windows PCs get the new

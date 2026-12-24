@@ -37,7 +37,7 @@ jobs:
         shell: pwsh
         run: |
           $ver = ([xml](Get-Content BrAIn/BrAIn.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-          dotnet publish BrAIn/BrAIn.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o BrAIn/dist/win-publish
+          dotnet publish BrAIn/BrAIn.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false -o BrAIn/dist/win-publish
           $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (-not (Test-Path $nsis)) { choco install nsis -y --no-progress }
           Push-Location BrAIn/scripts

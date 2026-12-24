@@ -37,6 +37,8 @@ BrAIn [options] [url]
   url                 Initial URL (default: built-in new-tab page)
   --cdp-port <port>   Pin the DevTools port (Windows only; random otherwise)
   --no-toolbar        Don't inject the BrAIn toolbar into pages
+  --background        (Windows) start in the tray, without showing the window
+  --standalone        (Windows) a BrAIn of its own for the MCP client that started it
 ```
 
 Publish for distribution:
@@ -153,6 +155,29 @@ of the same code. Reports from real desktops and other distributions are welcome
 For contributors: `scripts/linux/test.sh` runs the Linux checks in Docker (the tab self-test, the installer and
 the self-updater; see `scripts/linux/README.md`), and `.github/workflows/linux-selftest.yml` runs them on a CI runner.
 
+## Windows — one BrAIn, always there, shared with your AI
+
+On Windows BrAIn is one program that keeps running, and AI apps attach to it:
+
+- **It lives in the tray.** Closing the window (or its last tab) only hides it: tabs and pages stay alive. Click the tray
+  icon to bring the window back; right-click for *Open*, *New tab*, *Connect Claude and my other AI apps*, *AI works without
+  asking me first*, *Start with Windows*, *Keep running when I close the window* and *Quit*.
+- **It starts with Windows** (an installed copy; `BrAIn.exe --background` is what Windows runs). Turn it off in the tray
+  menu or on Windows' own *Startup apps* page.
+- **AI apps work in your browser.** Their entry runs `BrAIn.exe mcp`, a small bridge to the BrAIn that is open, so the AI has
+  your sign-ins and cookies, can use the tabs you opened (`browser_tabs`, then a tab id on any tool) and opens its own tabs
+  in your window. Several AI apps share it. An older entry that runs `BrAIn.exe` alone attaches too.
+- **The bridge outlives BrAIn.** Quit BrAIn or update it, and the AI app's session stays: the next tool call opens BrAIn
+  again. While the window is in the tray, an AI app that starts working brings it back without taking the keyboard.
+- **Starting BrAIn again** brings the running one to the front; `BrAIn.exe https://example.com` opens the address in it.
+- **It connects itself to Claude** the first time an installed copy runs (Claude Desktop and Claude Code). Reopen Claude
+  Desktop once afterwards.
+
+`BRAIN_TRAY=0` turns the tray off (closing the window closes BrAIn). `BrAIn.exe --standalone` is the old way: a BrAIn of
+its own for the MCP client that started it, with a temporary profile while another BrAIn is open.
+
+`scripts/windows/attach-test.ps1 -Exe <BrAIn.exe>` checks all of this the way an AI app uses it (CI runs it on every push).
+
 ## The `brain` command — BrAIn in a terminal and on servers
 
 The same program is a command line. Each command drives the running browser (and starts one in the background when
@@ -173,7 +198,9 @@ brain help                           # everything else: wait, select, check, scr
 
 Each command is one MCP tool call over a private Unix socket in BrAIn's data folder (only your account can open it), so
 it has exactly the abilities, safety checks and activity log of an AI agent. `brain tools` lists every tool and
-`brain call <tool> key=value …` calls any of them. Commands go to the main profile; `brain --profile Work …` sends
+`brain call <tool> key=value …` calls any of them. (On Windows the command is `BrAIn.exe`: BrAIn is a windowed program,
+so a plain console shows the output only when it is piped or redirected, as in `BrAIn.exe status | more`; `brain view` is
+macOS and Linux only.) Commands go to the main profile; `brain --profile Work …` sends
 them to another one (see [Profiles](#profiles--a-separate-you-for-work-home-or-a-client)). Exit status is 0 on success and 1 when the page said no (an
 element that is not there, a `wait` that timed out). `brain start` / `brain stop` / `brain status` manage the
 background browser; on macOS `brain start` opens the normal app with its window, and `brain start --headless` one
@@ -243,9 +270,9 @@ your computer. **Choose** next to the button lists them with a switch for each, 
 | Devin Desktop (formerly Windsurf) | `~/.config/devin/mcp_config.json` (`%APPDATA%\devin` on Windows) |
 | Windsurf | `~/.codeium/windsurf/mcp_config.json` |
 
-On macOS and Linux the entry runs `BrAIn mcp`, which attaches to the BrAIn window you have open. When BrAIn is closed it
-stays closed: AI apps start the entry with every session, and BrAIn opens only when the AI first uses a browser tool. Some
-rules hold for every app:
+The entry runs `BrAIn mcp`, which attaches to the BrAIn window you have open, on every system. When BrAIn is closed it
+stays closed: AI apps start the entry with every session, and BrAIn opens only when the AI first uses a browser tool (on
+Windows it opens in the tray and shows its window when the AI starts working). Some rules hold for every app:
 - A `brain` server you set up yourself is never replaced or removed. Switching an app off removes only the entry that runs
   this BrAIn.
 - A settings file that isn't plain JSON is left alone, and so is a `config.toml` that lists its servers in another layout.
@@ -254,9 +281,9 @@ rules hold for every app:
 
 Reopen the desktop apps afterwards. New command-line sessions have BrAIn at once.
 
-For other clients, or to set it up by hand: the process speaks MCP over **stdio**. Point your client at the executable —
-it opens a browser window and serves tools until the client disconnects
-(closing stdin closes the browser and exits the process).
+For other clients, or to set it up by hand: point your client at `BrAIn mcp` (stdio). It shares the BrAIn you have open.
+On macOS and Linux, pointing a client at the executable alone gives it a browser of its own that closes when the client
+disconnects; on Windows that is `BrAIn.exe --standalone`.
 
 ### Claude Desktop (`claude_desktop_config.json`)
 
@@ -264,7 +291,8 @@ it opens a browser window and serves tools until the client disconnects
 {
   "mcpServers": {
     "brain": {
-      "command": "C:\\path\\to\\BrAIn.exe"
+      "command": "C:\\Program Files\\BrAIn\\BrAIn.exe",
+      "args": ["mcp"]
     }
   }
 }
@@ -400,8 +428,11 @@ Notes on the design:
 - **One saved WebView2 profile** (`%LOCALAPPDATA%\BrAIn\webview-data`), claimed
   by the first BrAIn with a lock file, so sign-ins survive restarts, updates and
   crashes. WebView2 environments sharing a folder share a browser process (which
-  would break the per-instance debug port), so a second BrAIn running at the
-  same time gets a temporary per-process profile (`profile-<pid>`) instead.
+  would break the per-instance debug port), so there is one BrAIn per profile:
+  a second start hands over to the running one, and AI apps attach to it through
+  `BrAIn.exe mcp` (a Unix socket, `%LOCALAPPDATA%\BrAIn\brain.sock`). Only a
+  `--standalone` copy running next to it still gets a temporary per-process
+  profile (`profile-<pid>`).
 
 ## Profiles — a separate you for work, home or a client
 
@@ -574,6 +605,15 @@ CSRF values and cookies. Of a credential-like header only the *name* is kept; it
 stays in the page's memory, and a call made from that page sends the value the site
 itself sent. If a call needs a token the page has not sent yet, BrAIn loads the site in a
 helper tab (closed afterwards) so the site's own start-up requests provide it.
+
+### Full control is the default
+
+Since 1.21 an AI app connected to BrAIn **acts without asking first**: no approval card before it pays, deletes, sends or
+uploads, its site scripts run at once and its saved flows are active at once. Where the sections above say something waits
+for your approval, that is how it works after you turn full control **off**: with the toolbar's full control button, or on
+Windows in the tray menu (*AI works without asking me first*). `BRAIN_FULL_ACCESS=0` starts new profiles with it off. In
+every mode your saved passwords and credential files stay out of an AI's reach, and Pause / Cancel agent keep working.
+Websites can contain hidden instructions that mislead an AI: with full control on, what it does there is done as you.
 
 ### Agent indicator & pause
 
