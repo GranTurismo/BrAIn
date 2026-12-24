@@ -2,8 +2,10 @@ namespace BrAIn.Browser;
 
 /// <summary>
 /// Windows: BrAIn stays running in the tray (Win/WinTray.cs). AI apps attach to this one process (Cli/ControlServer.cs), so the
-/// window is only its face: closing it hides it, the tabs and their pages stay alive, and it comes back from the tray icon, from
-/// starting BrAIn again, or when an AI app starts working in it. Quit in the tray menu (or an update) ends the process.
+/// window is only its face: closing it hides it, the tabs and their pages stay alive, and it comes back from the tray icon or from
+/// starting BrAIn again. An AI app working in it does NOT bring it back: the window stays in the tray until the person asks for
+/// it (pages answer and screenshots work while it is hidden, see scripts/windows/attach-test.ps1). Quit in the tray menu (or an
+/// update) ends the process.
 ///
 /// Only the main profile's window lives in the tray; another profile's window closes as before. A run with --selftest-tabs,
 /// --standalone or BRAIN_TRAY=0 has no tray either.
@@ -18,8 +20,6 @@ public sealed partial class BrowserController
     private volatile bool _inTray;
     /// <summary>BrAIn is really closing: the window may go.</summary>
     private volatile bool _quitting;
-    /// <summary>When the person last sent the window to the tray (Environment.TickCount64); 0: it started there.</summary>
-    private long _hiddenAt;
     private int _trayToldOnce;
 
     /// <summary>Program.cs: no tray for this run (a self-test, an AI app's own private copy).</summary>
@@ -60,7 +60,6 @@ public sealed partial class BrowserController
         try { if (Native.Win32.IsFullScreen) Native.Win32.SetFullScreen(win.WindowHandle, false); } catch { }
         Native.Win32.ShowWindow(win.WindowHandle, 0 /*SW_HIDE*/);
         _inTray = true;
-        Interlocked.Exchange(ref _hiddenAt, Environment.TickCount64);
         Log("tray: window hidden, BrAIn keeps running");
         if (Interlocked.Exchange(ref _trayToldOnce, 1) == 0 && !File.Exists(Path.Combine(Profiles.Root, "tray-told")))
         {
@@ -98,24 +97,12 @@ public sealed partial class BrowserController
                     _inTray = false;
                     Native.Win32.ShowWindow(h, activate ? 5 /*SW_SHOW*/ : 8 /*SW_SHOWNA*/);
                     try { _winTabs?.RefitAll(); } catch { }
-                    Log("tray: window shown" + (activate ? "" : " (an AI app is using it)"));
+                    Log("tray: window shown");
                 }
                 if (activate) Native.Win32.Raise(h);
             });
         }
         catch (Exception ex) { Log("tray: showing the window: " + ex.Message); }
-    }
-
-    /// <summary>An AI app started a tool call while the window is in the tray: it comes back, without taking the keyboard from what the
-    /// person is doing, so they see what is done in their browser. (Nothing technical needs it: pages answer and screenshots work
-    /// while the window is hidden, see scripts/windows/attach-test.ps1.) A window the person has just sent away stays away for two
-    /// minutes.</summary>
-    private void ShowForAgent()
-    {
-        if (!_inTray || !_trayOn) return;
-        var hidden = Interlocked.Read(ref _hiddenAt);
-        if (hidden != 0 && Environment.TickCount64 - hidden < 120_000) return;
-        ShowFromTray(activate: false);
     }
 
     /// <summary>Ends BrAIn for real: the tray's Quit, the control socket's quit, an update.</summary>

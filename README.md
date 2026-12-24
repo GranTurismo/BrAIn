@@ -168,7 +168,7 @@ On Windows BrAIn is one program that keeps running, and AI apps attach to it:
   your sign-ins and cookies, can use the tabs you opened (`browser_tabs`, then a tab id on any tool) and opens its own tabs
   in your window. Several AI apps share it. An older entry that runs `BrAIn.exe` alone attaches too.
 - **The bridge outlives BrAIn.** Quit BrAIn or update it, and the AI app's session stays: the next tool call opens BrAIn
-  again. While the window is in the tray, an AI app that starts working brings it back without taking the keyboard.
+  again. While the window is in the tray, an AI app works in it without bringing it back; you open it when you want to watch.
 - **Starting BrAIn again** brings the running one to the front; `BrAIn.exe https://example.com` opens the address in it.
 - **It connects itself to Claude** the first time an installed copy runs (Claude Desktop and Claude Code). Reopen Claude
   Desktop once afterwards.
@@ -272,7 +272,7 @@ your computer. **Choose** next to the button lists them with a switch for each, 
 
 The entry runs `BrAIn mcp`, which attaches to the BrAIn window you have open, on every system. When BrAIn is closed it
 stays closed: AI apps start the entry with every session, and BrAIn opens only when the AI first uses a browser tool (on
-Windows it opens in the tray and shows its window when the AI starts working). Some rules hold for every app:
+Windows it opens in the tray and stays there until you open it). Some rules hold for every app:
 - A `brain` server you set up yourself is never replaced or removed. Switching an app off removes only the entry that runs
   this BrAIn.
 - A settings file that isn't plain JSON is left alone, and so is a `config.toml` that lists its servers in another layout.

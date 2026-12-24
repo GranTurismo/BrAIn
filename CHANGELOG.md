@@ -19,8 +19,8 @@ All notable changes to BrAIn. Releases and installers: https://github.com/GranTu
 - **Windows: BrAIn stays running, in the tray.** Closing the window (or its last tab) hides it; the tabs and their pages stay
   alive. Click the tray icon to get the window back, right-click for the menu: *Open*, *New tab*, *Connect Claude and my
   other AI apps*, *AI works without asking me first*, *Start with Windows*, *Keep running when I close the window*, *Quit*.
-  When an AI app starts working while the window is hidden, the window comes back without taking the keyboard, so you see
-  what is done in your browser. A window you have just closed stays away for two minutes.
+  An AI app that works while the window is hidden leaves it hidden: BrAIn never pops up by itself. Open it from the tray
+  icon when you want to watch.
 - **Windows: starts with Windows.** An installed BrAIn starts in the tray when you sign in. The tray menu, or Windows'
   own *Startup apps* page, turns that off.
 - **Windows: connects itself to Claude.** The first time an installed BrAIn runs, it adds itself to Claude Desktop and Claude

@@ -197,6 +197,7 @@ if (Test-Path $log) {
   $text = Get-Content $log -Raw
   Check 'full control is on by default' ($text -match 'full control ON') ''
   Check 'it started in the tray' ($text -match 'started in the tray') ''
+  Check 'an AI app at work never brought the window up by itself' (-not ($text -match 'an AI app is using it')) ''
   Check 'the log shows the window going to the tray and coming back' (($text -match 'tray: window hidden') -and ($text -match 'tray: window shown\r?\n')) ''
 }
 Write-Host ''

@@ -3436,7 +3436,7 @@ public sealed partial class BrowserController : IAsyncDisposable
 
     private object AgentObj() => new { p = _agPaused, n = Volatile.Read(ref _agBusy), t = _agTool, s = _agSeen, k = Volatile.Read(ref _agBlocked) };
 
-    public void AgentBegin(string tool) { _agSeen = true; _agTool = tool; Interlocked.Increment(ref _agBusy); NoteAgentInput(tool, +1); KeepPagesAwake(); ShowForAgent(); PushAgent(); }
+    public void AgentBegin(string tool) { _agSeen = true; _agTool = tool; Interlocked.Increment(ref _agBusy); NoteAgentInput(tool, +1); KeepPagesAwake(); PushAgent(); }
     public void AgentEnd(string? tool = null) { if (Interlocked.Decrement(ref _agBusy) < 0) Interlocked.Exchange(ref _agBusy, 0); NoteAgentInput(tool, -1); AwakeFromNow(); PushAgent(); }
     public void AgentBlocked(string tool) { _agSeen = true; _agTool = tool; Interlocked.Increment(ref _agBlocked); PushAgent(); }
 
