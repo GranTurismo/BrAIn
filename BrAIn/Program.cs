@@ -85,6 +85,9 @@ public static class Program
                                       there is no display (a server, a container, an SSH login)
                   --version           Print version
 
+                  Windows, PC joined to a company: Microsoft's sign-in pages may use the Windows account, as in Edge.
+                  BRAIN_WORK_SIGNIN=0 turns that off.
+
                 Command line (talks to the running BrAIn, starts one when needed):
                   BrAIn help          every command: open, read, snap, click, type, shot, tabs,
                                       view (the browser live in your terminal), mcp, …

@@ -17,6 +17,9 @@ namespace BrAIn.Browser.Win;
 /// folder and browser arguments as Photino's own webview, so both live in one
 /// browser process; if the runtime refuses that combination a private environment
 /// (own folder, own debugging port) is used instead.
+///
+/// On a PC joined to a company's Microsoft Entra ID the tabs have an environment of their own on purpose: only there may
+/// WebView2 use the Windows account (<see cref="WorkSignIn"/>), and Photino's webview can't be created with that option.
 /// </summary>
 internal sealed class WinTabs
 {
@@ -42,7 +45,7 @@ internal sealed class WinTabs
         public string? MainFrame;   // the main document's DevTools id (WinHelp)
     }
 
-    internal sealed record EnvConfig(string Folder, string Args, int Port);
+    internal sealed record EnvConfig(string Folder, string Args, int Port, bool Shared = false, bool WindowsSignIn = false);
 
     /// <summary>How the address of a document BrAIn rendered itself starts (NavigateToString). No web page can get a tab to such an address.</summary>
     internal const string OwnDocument = "data:text/html;charset=utf-8;base64,";
@@ -94,6 +97,8 @@ internal sealed class WinTabs
 
     public int Port { get; private set; }
     public bool SharedEnvironment { get; private set; }
+    /// <summary>Microsoft's sign-in pages may use the Windows account in these views (<see cref="WorkSignIn"/>).</summary>
+    public bool WindowsSignIn { get; private set; }
     /// <summary>False when this WebView2 Runtime can't make InPrivate views (they need runtime 101 or newer): private
     /// tabs are refused then, since a regular view would put their data into the user's normal profile.</summary>
     public bool PrivateSupported { get; private set; } = true;
@@ -155,15 +160,19 @@ internal sealed class WinTabs
         try
         {
             _env = await CreateEnvAsync(shared).WaitAsync(TimeSpan.FromSeconds(8));
+            if (!shared.Shared) await StartBrowserAsync();
             Port = shared.Port;
-            SharedEnvironment = true;
+            SharedEnvironment = shared.Shared;
+            WindowsSignIn = shared.WindowsSignIn;
         }
         catch (Exception ex)
         {
-            Log?.Invoke($"shared WebView2 environment refused ({ex.GetType().Name}: {ex.Message}); using a private one");
+            Log?.Invoke($"{(shared.Shared ? "shared " : "")}WebView2 environment refused ({ex.GetType().Name}: {ex.Message}); using {(fallback.Shared ? "Photino's" : "a private one")}");
             _env = await CreateEnvAsync(fallback).WaitAsync(TimeSpan.FromSeconds(8));
+            if (!fallback.Shared) await StartBrowserAsync();
             Port = fallback.Port;
-            SharedEnvironment = false;
+            SharedEnvironment = fallback.Shared;
+            WindowsSignIn = fallback.WindowsSignIn;
         }
         PrivateSupported = ProbePrivate();
     }
@@ -194,11 +203,29 @@ internal sealed class WinTabs
         return ok ?? true;
     }
 
+    /// <summary>An environment of its own has no browser process, so no debugging port to connect to, until its first view is
+    /// made (in the shared one Photino's view already runs). That view is kept as the spare: the first tab takes it.</summary>
+    private async Task StartBrowserAsync()
+    {
+        // BuildViewAsync knows a view's window as the one that was not there before: Photino's must be there already, or it could
+        // be taken for the tab's and its empty page raised above everything
+        var photino = false;
+        for (var until = DateTime.UtcNow.AddSeconds(8); !photino && DateTime.UtcNow < until;)
+        {
+            _ui(() => photino = Native.Win32.DirectChildren(_hwnd()).Count > 0);
+            if (!photino) await Task.Delay(25);
+        }
+        if (!photino) Log?.Invoke("Photino's own view did not appear within 8 s; going on without it");
+        var first = await BuildViewAsync(Guid.NewGuid(), false, 100, "braintab-spare" + Guid.NewGuid().ToString("N")[..8]);
+        Volatile.Write(ref _spare, Task.FromResult(first));
+    }
+
     private Task<CoreWebView2Environment> CreateEnvAsync(EnvConfig c) =>
         Run(() =>
         {
             var opts = new CoreWebView2EnvironmentOptions();
             if (!string.IsNullOrEmpty(c.Args)) opts.AdditionalBrowserArguments = c.Args;
+            if (c.WindowsSignIn) opts.AllowSingleSignOnUsingOSPrimaryAccount = true;
             return CoreWebView2Environment.CreateAsync(null, c.Folder, opts);
         }, _ui);
 
@@ -210,7 +237,7 @@ internal sealed class WinTabs
     /// lets the CDP driver find this view's page target among all of them.</summary>
     public async Task<View> CreateViewAsync(Guid tabId, bool priv, int zoomPercent, string marker, bool ghostLogins = false)
     {
-        if (!priv && PrewarmEnabled)
+        if (!priv)
         {
             var spare = Interlocked.Exchange(ref _spare, null);
             if (spare is not null)

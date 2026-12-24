@@ -412,6 +412,7 @@ public sealed partial class BrowserController : IAsyncDisposable
         _winTabsWanted = IsWindows && !_noToolbar
             && Environment.GetEnvironmentVariable("BRAIN_PERTAB") != "0"
             && Environment.GetEnvironmentVariable("BRAIN_NO_CDP") is null;
+        if (_winTabsWanted) _workSignIn = Win.WorkSignIn.Wanted(Log);
         if (OperatingSystem.IsMacOS() && !Profiles.Current.IsMain) _splitMode = true; // even with BRAIN_SPLIT=0 (see --no-split)
         // everything this window keeps lives in its profile's folder (Profiles.cs); profile-<pid> is this process's scratch space
         _userDataDir = Path.Combine(Profiles.StoreDir, $"profile-{Environment.ProcessId}");
@@ -635,6 +636,10 @@ public sealed partial class BrowserController : IAsyncDisposable
     private readonly string _webviewTabsDir;
     /// <summary>Windows: this process owns the stable folder. Otherwise its engine data is per-process and thrown away.</summary>
     private readonly bool _webviewStable;
+    /// <summary>Windows: this PC belongs to a company, so tabs may sign in to Microsoft sites with the Windows account (Win/WorkSignIn.cs).</summary>
+    private readonly bool _workSignIn;
+    /// <summary>Windows: the debugging port of Photino's own webview; <see cref="CdpPort"/> unless the tabs have their own process.</summary>
+    private int _photinoPort;
     /// <summary>The exclusive lock on the stable folder. Never closed: it is held until the process ends.</summary>
     private static FileStream? s_webviewOwner;
 
@@ -898,7 +903,9 @@ public sealed partial class BrowserController : IAsyncDisposable
             .SetGrantBrowserPermissions(_grantPermissions)
             .SetJavascriptClipboardAccessEnabled(true)
             .SetUserAgent(DesktopUserAgent)
-            .SetTemporaryFilesPath(_webviewDir); // Windows: the WebView2 user-data folder (WinWebViewDirs)
+            // Windows: the WebView2 user-data folder (WinWebViewDirs). With work sign-in the tabs need the folder with the user's
+            // sign-ins for an environment of their own, so Photino's view (never a tab then) takes the spare one.
+            .SetTemporaryFilesPath(_workSignIn ? _webviewTabsDir : _webviewDir);
         if (Chromeless) window.SetChromeless(true);
         window.IconFile = ResolveIconPath();
 
@@ -907,7 +914,10 @@ public sealed partial class BrowserController : IAsyncDisposable
             CdpPort ??= _forcedCdpPort ?? FindFreePort();
             // WebView2 honors Chromium flags here; this opens the DevTools
             // endpoint our CdpClient connects to.
-            window.SetBrowserControlInitParameters($"--remote-debugging-port={CdpPort}");
+            // With work sign-in the tabs run in a browser process of their own: CdpPort is theirs, Photino's view gets another one.
+            _photinoPort = CdpPort.Value;
+            while (_workSignIn && _photinoPort == CdpPort) _photinoPort = FindFreePort();
+            window.SetBrowserControlInitParameters($"--remote-debugging-port={_photinoPort}");
         }
 
         window.RegisterWebMessageReceivedHandler((_, msg) => HandleWebMessage(tab, msg));
@@ -1360,17 +1370,22 @@ public sealed partial class BrowserController : IAsyncDisposable
             };
             _winTabs = ws;
 
-            var shared = new Win.WinTabs.EnvConfig(
-                _webviewDir,
-                PhotinoBrowserArgs($"--remote-debugging-port={CdpPort!.Value}"),
-                CdpPort!.Value);
-            var privPort = FindFreePort();
-            var fallback = new Win.WinTabs.EnvConfig(
-                _webviewTabsDir,
-                PhotinoBrowserArgs($"--remote-debugging-port={privPort}"),
-                privPort);
+            Win.WinTabs.EnvConfig shared, fallback;
+            if (_workSignIn)
+            {
+                // its own browser process, on the folder that holds the user's sign-ins; if that fails, Photino's process on the
+                // spare folder: every feature works, but sites start signed out
+                shared = new(_webviewDir, PhotinoBrowserArgs($"--remote-debugging-port={CdpPort!.Value}"), CdpPort!.Value, WindowsSignIn: true);
+                fallback = new(_webviewTabsDir, PhotinoBrowserArgs($"--remote-debugging-port={_photinoPort}"), _photinoPort, Shared: true);
+            }
+            else
+            {
+                var privPort = FindFreePort();
+                shared = new(_webviewDir, PhotinoBrowserArgs($"--remote-debugging-port={CdpPort!.Value}"), CdpPort!.Value, Shared: true);
+                fallback = new(_webviewTabsDir, PhotinoBrowserArgs($"--remote-debugging-port={privPort}"), privPort);
+            }
             await ws.InitializeAsync(shared, fallback);
-            Log("per-tab startup: environment ready (" + (ws.SharedEnvironment ? "shared" : "private") + "), connecting CDP on port " + ws.Port);
+            Log("per-tab startup: environment ready (" + (ws.SharedEnvironment ? "shared" : "private") + (ws.WindowsSignIn ? ", Windows account sign-in on" : "") + "), connecting CDP on port " + ws.Port);
 
             _cdpBrowser = await Cdp.CdpClient.ConnectAsync(ws.Port, CancellationToken.None);
             if (_splitMode)
@@ -1429,6 +1444,7 @@ public sealed partial class BrowserController : IAsyncDisposable
         try
         {
             _winTabsFailed = true;
+            CdpPort = _photinoPort; // Photino's own view shows the pages from here on
             var ws = _winTabs;
             _winTabs = null;
             _winBar = false;

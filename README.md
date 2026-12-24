@@ -664,6 +664,9 @@ variance. Notable BrAIn wins: GitHub −67%, NYT −64%, Cloudflare −43%, Forb
 
 ## Known limitations
 
+- Windows PCs joined to a company (domain or Microsoft Entra ID): Microsoft's sign-in pages may use the Windows account, so
+  work apps that only open on company PCs can recognise this one. Tabs then run in a browser process of their own.
+  `BRAIN_WORK_SIGNIN=0` turns it off. Not yet tried on such a PC.
 - Windows is tested on Windows 11 in a virtual machine only. The toolbar has a view of its own there since 1.17.0; if
   it misbehaves, `--no-split` puts it back into the page (without Get help), and `BRAIN_PERTAB=0` brings back one
   shared view for all tabs. Diagnostics go to `%LOCALAPPDATA%\BrAIn\brain.log`.

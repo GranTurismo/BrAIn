@@ -2,6 +2,21 @@
 
 All notable changes to BrAIn. Releases and installers: https://github.com/GranTurismo/BrAIn/releases
 
+## 1.20.0 — 2026-12-24
+
+**Scope:** the change is for **Windows** PCs that belong to a company. macOS, Linux and other Windows PCs get the new
+version number and nothing else. Built but not run on Windows, and not yet tried against a company's sign-in.
+
+### Added
+- **Windows: signing in to work apps that only open on company PCs.** Some companies let Teams, Outlook and other
+  Microsoft 365 apps open only on PCs joined to them. BrAIn never passed on which PC it runs on, so their sign-in ended
+  with *You can't get there from here* (error 53001, "Device identifier: Not available"). On a PC joined to a company's
+  domain or to Microsoft Entra ID, BrAIn now lets Microsoft's sign-in pages use the Windows account, as Edge does. The
+  company still decides what it lets in.
+- This also means that Microsoft sites can open already signed in on such a PC, for you and for an AI agent you let
+  control BrAIn. To turn it off, set the environment variable `BRAIN_WORK_SIGNIN=0` and restart BrAIn. Private tabs don't
+  use the Windows account. Home PCs, and personal PCs with only a work account added, are unchanged.
+
 ## 1.19.0 — 2026-12-18
 
 **Scope:** **every platform** (macOS, Windows, Linux). Tried on macOS and Linux; Windows was built but not run this time.
