@@ -37,10 +37,17 @@ public static class Program
             args = ["help"];
         if (Cli.CliMain.IsCommand(args))
         {
-            if (OperatingSystem.IsWindows()) AttachConsole(-1);
+            // (`mcp` is started by an AI app with pipes of its own: no console to attach to, and nothing may be printed to one)
+            if (OperatingSystem.IsWindows() && args[0] != "mcp") AttachConsole(-1);
             var rc = Cli.CliMain.Run(args);
             Environment.Exit(rc);
             return rc;
+        }
+        // Windows: one BrAIn per profile. Whoever else starts the program becomes a way into that one (see WindowsRole).
+        if (OperatingSystem.IsWindows() && WindowsRole(args) is { } done)
+        {
+            Environment.Exit(done);
+            return done;
         }
         var code = MainAsync(args).GetAwaiter().GetResult();
         Profiles.MarkClosed();
@@ -73,6 +80,12 @@ public static class Program
                   --grant-permissions Auto-allow camera/mic/location/etc. without asking
                                       (default: sites show a permission prompt)
                   --no-fullscreen     Do not open in full screen
+                  --background        (Windows) start in the tray without showing the window; this is
+                                      how BrAIn starts with Windows
+                  --window            (Windows) be the browser even when started with a pipe on stdin
+                  --standalone        (Windows) the pre-1.21 way: a BrAIn of its own for the MCP client
+                                      that started it, closed when that client disconnects; no tray,
+                                      and a temporary profile while another BrAIn is open
                   --profile <name>    Run this profile: its own sign-ins, passwords, history, bookmarks,
                                       site scripts and settings (default: the main profile; also
                                       BRAIN_PROFILE). Works for the command line too: brain --profile Work open …
@@ -92,9 +105,10 @@ public static class Program
                   BrAIn help          every command: open, read, snap, click, type, shot, tabs,
                                       view (the browser live in your terminal), mcp, …
 
-                MCP: this process speaks MCP over stdio. Point your MCP client
-                config at this executable (or at `BrAIn mcp` to share a running
-                browser). All diagnostics go to stderr.
+                MCP: point your MCP client at `BrAIn mcp`. It attaches to the BrAIn
+                that is open (your tabs, your sign-ins) and starts it when it is
+                not. On macOS and Linux, pointing a client at the executable itself
+                gives that client a BrAIn of its own. All diagnostics go to stderr.
                 """);
             return 0;
         }
@@ -138,12 +152,14 @@ public static class Program
         if (!headless && !daemon && !args.Contains("--selftest-tabs") && !Profiles.ReopenAfterUpdate()) return 0;
 
         var selfTest = args.Contains("--selftest-tabs");
+        var standalone = OperatingSystem.IsWindows() && Standalone(args);
         if (selfTest && args.Contains("--selftest-evict")) Environment.SetEnvironmentVariable("BRAIN_MAXLIVE", "3"); // opt-in cap to exercise eviction
         BrowserController.Mark("main");
         // fullscreen needs a window manager, which the invisible screen does not have
         var controller = new BrowserController(headless && !args.Contains("--no-fullscreen") ? [.. args, "--no-fullscreen"] : args)
         {
             Headless = headless,
+            NoTray = selfTest || standalone,
         };
         BrowserController.Mark("controller ready");
         // macOS: an updated or dragged-in app has no installer step, so it links its own `brain` command (Cli/CommandLink.cs)
@@ -179,17 +195,17 @@ public static class Program
         builder.Services.AddSingleton(controller.Scripts);
         // stdio MCP only when an MCP client is really on the other end (a pipe or socket). A desktop launch hands us /dev/null or
         // a terminal: a stdio session would end at once, and stopping the host would dispose the services the `brain` command's
-        // sessions run on. (Windows keeps its old behaviour; it has no `brain` command.)
+        // sessions run on. On Windows the browser itself only speaks stdio with --standalone: an AI app that starts the program
+        // gets the bridge to the one running BrAIn instead (WindowsRole), and never reaches this point.
         var clientPipe = StdinIsClientPipe();
-        var useStdio = !daemon && (OperatingSystem.IsWindows() || clientPipe);
+        var useStdio = !daemon && clientPipe && (!OperatingSystem.IsWindows() || standalone);
         var mcp = builder.Services.AddMcpServer();
         // stdin wrapped so the moment the client goes away (EOF) is known: the SDK waits for running calls before the session
         // ends, so an approval card or a "your turn" request still open kept a disconnected browser alive for its full 90 s.
         if (useStdio)
             mcp.WithStreamServerTransport(new EofSignalStream(Console.OpenStandardInput(), () =>
             {
-                // Only a real client hanging up ends the questions: a Windows desktop launch has an empty stdin (EOF at once)
-                // and keeps running, with the built-in agent still asking through the same seatbelt.
+                // Only a real client hanging up ends the questions
                 if (!clientPipe) return;
                 try { controller.Belt.Close(); } catch { }
                 try { controller.Handoff.CancelAll(); } catch { }
@@ -214,9 +230,10 @@ public static class Program
         }
         catch (Exception ex) { Console.Error.WriteLine($"[BrAIn] flows unavailable: {ex.Message}"); }
 
-        // The `brain` command's way in (macOS/Linux): the same tools and checks over a private Unix socket.
+        // The way in for the `brain` command and, through `BrAIn mcp`, for every AI app: the same tools and checks over a private
+        // Unix socket. (Not for a --standalone copy: that one belongs to the client on its stdio alone.)
         Cli.ControlServer? control = null;
-        if (mcpOptions is not null && !selfTest)
+        if (mcpOptions is not null && !selfTest && !standalone)
             control = Cli.ControlServer.Start(controller, host.Services, mcpOptions, host.Services.GetRequiredService<ILoggerFactory>());
         if (daemon && control is null)
         {
@@ -293,6 +310,73 @@ public static class Program
         }
         return selfTest ? Math.Max(exitCode, selfTestFails) : exitCode;
     }
+
+    private static bool Standalone(string[] args)
+        => args.Contains("--standalone") || Environment.GetEnvironmentVariable("BRAIN_STANDALONE") is "1" or "true";
+
+    /// <summary>Held for the life of the process by the BrAIn that runs a profile (Windows).</summary>
+    private static Mutex? s_single;
+
+    /// <summary>
+    /// Windows: what this start of the program is. Null: it is the browser (the one BrAIn of its profile). Otherwise the exit code
+    /// of what it did instead:
+    ///  - started by an AI app (stdin is the app's pipe) without the `mcp` word, as entries written before 1.21 are: the same bridge
+    ///    as `BrAIn mcp`. Up to 1.20 this opened a second BrAIn, which could not share the saved profile and so started signed out
+    ///    of everything with none of the person's tabs.
+    ///  - started while this profile's BrAIn already runs (the desktop shortcut while it sits in the tray, a second double click):
+    ///    that one comes to the front, opens the address given here in a new tab, and this process ends.
+    /// --selftest-tabs, --standalone and --help / --version keep out of it.
+    /// </summary>
+    private static int? WindowsRole(string[] args)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        if (args.Contains("--selftest-tabs") || args.Contains("--help") || args.Contains("-h") || args.Contains("--version")) return null;
+        if (Standalone(args)) return null;
+        if (!args.Contains("--window") && StdinIsClientPipe())
+        {
+            BrowserController.Log("started by an AI app without `mcp`: attaching it to the running BrAIn (this process is the bridge)");
+            return Cli.LazyMcp.Run();
+        }
+        try
+        {
+            var store = Cli.ControlPaths.StoreDir();
+            var tag = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(store.ToLowerInvariant())))[..16];
+            s_single = new Mutex(true, "Local\\BrAIn-" + tag, out var first);
+            // The address to open, if one was given (--cdp-port takes the next word)
+            string? url = null;
+            for (var i = 0; i < args.Length; i++)
+            {
+                if (args[i] == "--cdp-port") { i++; continue; }
+                if (!args[i].StartsWith('-')) { url = args[i]; break; }
+            }
+            // Another BrAIn holds the profile (or is just starting: it listens a moment after it took the mutex)
+            var until = DateTime.UtcNow.AddSeconds(first ? 0 : 20);
+            do
+            {
+                if (Cli.ControlClient.GetInfo() is { } running)
+                {
+                    try { AllowSetForegroundWindow(running.Pid); } catch { }
+                    // started for the tray while it is already running (the entry Windows runs at sign-in): nothing to bring up
+                    if (!args.Contains("--background") || url is not null)
+                        Cli.ControlClient.Ask(url is null ? "front" : "open " + url, TimeSpan.FromSeconds(15));
+                    return 0;
+                }
+                if (!first) Thread.Sleep(250);
+            } while (DateTime.UtcNow < until);
+            if (!first)
+            {
+                // The other one never answered (older than 1.21, a --standalone copy, or stuck): start anyway, as before
+                BrowserController.Log("another BrAIn holds this profile but does not answer; starting next to it");
+                s_single.Dispose();
+                s_single = null;
+            }
+        }
+        catch (Exception ex) { BrowserController.Log("single instance check: " + ex.Message); }
+        return null;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32")]
+    private static extern bool AllowSetForegroundWindow(int processId);
 
     /// <summary>
     /// True when stdin is a pipe/socket — i.e. an MCP client spawned us and

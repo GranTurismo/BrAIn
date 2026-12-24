@@ -37,6 +37,8 @@ internal static class ControlPaths
     /// <see cref="Posix.EnsurePrivateDir"/> has found it to be this user's own 0700 folder.</summary>
     internal static string FallbackDir()
     {
+        // Windows: the temporary folder is already the user's own (%LOCALAPPDATA%\Temp)
+        if (OperatingSystem.IsWindows()) return Path.Combine(Path.GetTempPath(), "BrAIn-sock");
         var run = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
         return !string.IsNullOrEmpty(run) && Directory.Exists(run) ? Path.Combine(run, "brain") : Path.Combine(Path.GetTempPath(), $"brain-{Posix.geteuid()}");
     }
@@ -45,7 +47,8 @@ internal static class ControlPaths
 }
 
 /// <summary>
-/// The running browser's end of the <c>brain</c> command: a Unix socket in BrAIn's private data folder. Every connection
+/// The running browser's end of the <c>brain</c> command: a Unix socket in BrAIn's private data folder (on Windows too, where the
+/// same kind of socket exists since Windows 10 1803: %LOCALAPPDATA%\BrAIn\brain.sock). Every connection
 /// starts with one line saying what it wants:
 ///
 ///   <c>mcp</c>            the MCP protocol, newline-delimited JSON-RPC: the same tools, the same safety checks and the same
@@ -56,6 +59,8 @@ internal static class ControlPaths
 ///   <c>grid K M CSS</c>   headless only: the text layer for a terminal without pictures (TextGridJs)
 ///   <c>frame</c>          macOS headless: a JSON line {w,h,len} and the window's pixels (BGRx)
 ///   <c>input JSON</c>     macOS headless: one mouse / key / text event for the invisible window
+///   <c>front</c>          bring the window to the front (out of the Windows tray when it is hidden there)
+///   <c>open URL</c>       the same, and open the address in a new tab
 ///   <c>quit</c>           close the browser
 ///
 /// Only the account that runs the browser can connect: the folder is private (0700), the socket is 0600 and the peer's uid is
@@ -80,12 +85,13 @@ internal sealed class ControlServer : IDisposable
     /// <summary>Starts listening, or returns null (logged) when another BrAIn already answers on the socket or it cannot be made.</summary>
     internal static ControlServer? Start(BrowserController browser, IServiceProvider services, McpServerOptions options, ILoggerFactory logs)
     {
-        if (OperatingSystem.IsWindows()) return null;
         var path = ControlPaths.Socket();
         try
         {
             var dir = Path.GetDirectoryName(path)!;
-            if (Path.TrimEndingDirectorySeparator(dir) == Path.TrimEndingDirectorySeparator(ControlPaths.FallbackDir()))
+            // Windows: both places are inside the user's own profile, which other accounts cannot open
+            if (OperatingSystem.IsWindows()) Directory.CreateDirectory(dir);
+            else if (Path.TrimEndingDirectorySeparator(dir) == Path.TrimEndingDirectorySeparator(ControlPaths.FallbackDir()))
             {
                 // a shared place: another account could have made this folder first (to read, or answer in our place)
                 if (!Posix.EnsurePrivateDir(dir, out var why))
@@ -99,7 +105,8 @@ internal sealed class ControlServer : IDisposable
                 Directory.CreateDirectory(dir);
                 try { File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); } catch { }
             }
-            if (File.Exists(path))
+            // (Windows: a socket file is a reparse point that not every file call sees, so the question is always asked there)
+            if (OperatingSystem.IsWindows() || File.Exists(path))
             {
                 // A live BrAIn already owns it (a second window started by hand, or an MCP client's copy): leave it alone.
                 if (Answers(path))
@@ -107,7 +114,8 @@ internal sealed class ControlServer : IDisposable
                     BrowserController.Log("brain command: another BrAIn already listens on " + path + " - this one does not");
                     return null;
                 }
-                File.Delete(path); // left behind by a crash
+                try { File.Delete(path); } // left behind by a crash
+                catch (Exception) when (OperatingSystem.IsWindows()) { /* nothing there, or bind says why below */ }
             }
             var s = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
             s.Bind(new UnixDomainSocketEndPoint(path));
@@ -205,6 +213,17 @@ internal sealed class ControlServer : IDisposable
                     // another profile's window asked for this one (Profiles.Open)
                     await Reply(ns, _browser.BringToFront());
                     break;
+                case "open" when parts.Length >= 2:
+                    {
+                        // BrAIn was started again with an address while this one runs (Program.cs): it opens here, in a new tab
+                        var address = line.Trim()[5..].Trim();
+                        _browser.BringToFront();
+                        string res;
+                        try { await _browser.NewTabAsync(address); res = "{\"ok\":true}"; }
+                        catch (Exception ex) { res = JsonSerializer.Serialize(new { error = ex.Message }); }
+                        await Reply(ns, res);
+                        break;
+                    }
                 case "quit":
                     await Reply(ns, "{\"ok\":true}");
                     _ = Task.Run(async () => { await Task.Delay(100); _browser.CloseAllWindows(); });
@@ -223,7 +242,7 @@ internal sealed class ControlServer : IDisposable
     {
         pid = Environment.ProcessId,
         version = typeof(ControlServer).Assembly.GetName().Version?.ToString(3) ?? "",
-        os = OperatingSystem.IsMacOS() ? "macos" : OperatingSystem.IsLinux() ? "linux" : "other",
+        os = OperatingSystem.IsMacOS() ? "macos" : OperatingSystem.IsLinux() ? "linux" : OperatingSystem.IsWindows() ? "windows" : "other",
         headless = Headless.Active,
         display = Headless.Active ? Headless.Display : null,
         xauthority = Headless.Active ? Headless.XAuthority : null,
@@ -266,6 +285,8 @@ internal sealed class ControlServer : IDisposable
     /// permissions already keep others out; this is the second lock.</summary>
     private static bool PeerIsUs(Socket c)
     {
+        // Windows has no peer credentials on these sockets; the socket file sits in the user's own profile folder
+        if (OperatingSystem.IsWindows()) return true;
         try
         {
             var me = Posix.geteuid();

@@ -399,6 +399,10 @@ public sealed partial class BrowserController : IAsyncDisposable
                 case "--no-fullscreen":
                     _noFullscreen = true;
                     break;
+                case "--background":
+                    // Windows: start in the tray, without showing the window (BrowserController.Tray.cs)
+                    _startHidden = IsWindows;
+                    break;
                 case "--no-split":
                     // macOS: another profile's pages must be in tab views of their own (the shared view has the main profile's sign-ins)
                     if (!OperatingSystem.IsMacOS() || Profiles.Current.IsMain) _splitMode = false;
@@ -450,6 +454,7 @@ public sealed partial class BrowserController : IAsyncDisposable
         Recorder = new BrAIn.Mcp.FlowRecorder();
         Recorder.Changed += () => PushRec();
         LoadStores();
+        DefaultToFullControl();
         // The updater ends the process with Environment.Exit while the tabs are still open: write a pending session save
         // first (a no-op after a normal window close, which already flushed and froze it).
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { FlushSession(freeze: true); } catch { } };
@@ -520,7 +525,7 @@ public sealed partial class BrowserController : IAsyncDisposable
                 _rwAgent = root.TryGetProperty("rwa", out var rwa) && rwa.ValueKind == JsonValueKind.True;
                 // Ghost mode itself is never remembered; this preference (cookies & logins in ghost tabs) is.
                 _ghostLogins = root.TryGetProperty("ghl", out var ghl) && ghl.ValueKind == JsonValueKind.True;
-                // Full control is remembered only when the user chose "never" in its warning.
+                // Full control is on from the first start (DefaultToFullControl) and remembered until the user turns it off.
                 LoadFullControlPref(root);
                 if (root.TryGetProperty("rwk", out var rwk) && rwk.ValueKind == JsonValueKind.Number) _rwKeepMin = rwk.GetInt32();
                 if (root.TryGetProperty("rwm", out var rwm) && rwm.ValueKind == JsonValueKind.Number) _rwMaxMb = rwm.GetInt32();
@@ -864,6 +869,7 @@ public sealed partial class BrowserController : IAsyncDisposable
         }
         finally
         {
+            if (OperatingSystem.IsWindows()) Win.WinTray.Stop(); // the icon must not outlive the program
             tab.IsClosed = true;
             _closed.TrySetResult();
         }
@@ -888,13 +894,17 @@ public sealed partial class BrowserController : IAsyncDisposable
             Window = null!, // set below, before handlers can fire
         };
 
+        // Windows, started for the tray (--background): the window is made off the screen and hidden the moment it exists, so
+        // nothing flashes up at sign-in; it gets its place on the screen while hidden (see the window-created handler).
+        var hidden = _startHidden && TrayWanted;
         var window = new PhotinoWindow()
             .SetLogVerbosity(0) // NEVER write to stdout — stdio MCP lives there (set first to suppress title logging)
             .SetTitle(AppTitle)
             .SetUseOsDefaultSize(false)
             .SetUseOsDefaultLocation(false)
-            .SetSize(1440, 900)
-            .Center()
+            .SetSize(1440, 900);
+        window = hidden ? window.SetLeft(-32000).SetTop(-32000) : window.Center();
+        window
             .SetDevToolsEnabled(false) // no WebKit inspector — ours lives in the page (F12)
             .SetContextMenuEnabled(true)
             // Sites must ask: camera, microphone, location, notifications and clipboard
@@ -923,12 +933,21 @@ public sealed partial class BrowserController : IAsyncDisposable
         window.RegisterWebMessageReceivedHandler((_, msg) => HandleWebMessage(tab, msg));
         window.RegisterWindowCreatedHandler((_, _) =>
         {
+            if (hidden)
+            {
+                Native.Win32.ShowWindow(window.WindowHandle, 0 /*SW_HIDE*/);
+                _inTray = true;
+                Log("tray: started in the tray (--background)");
+            }
             if (Chromeless && IsWindows)
             {
                 Native.Win32.ApplyBorderlessChrome(window.WindowHandle);
                 Native.Win32.RoundCorners(window.WindowHandle);
                 Native.Win32.SizeForScreen(window.WindowHandle, 1440, 900);
             }
+            // (made off the screen: now, hidden, it takes the place a normal start gives it)
+            if (hidden) Native.Win32.SizeForScreen(window.WindowHandle, 1440, 900, always: true);
+            try { StartTray(); } catch (Exception ex) { Log("tray: " + ex.Message); }
             // macOS opens straight into fullscreen: the window is invisible from now until fullscreen is
             // reached (MacOpenFullScreen), then fades in already full screen — instead of sitting there at
             // 1440×900 first. The watchdog makes sure it can never stay invisible whatever goes wrong.
@@ -1018,6 +1037,9 @@ public sealed partial class BrowserController : IAsyncDisposable
         }
         window.RegisterWindowClosingHandler((_, _) =>
         {
+            // Windows with the tray icon: the window only hides, BrAIn (and every tab) runs on. True = do not close.
+            try { if (HideToTray()) return true; }
+            catch (Exception ex) { Log("tray: hiding the window failed, closing it instead: " + ex.Message); }
             try { FlushSession(freeze: true); } catch { }
             try { _winTabs?.CloseAll(); } catch { }
             tab.IsClosed = true;
@@ -2315,6 +2337,23 @@ public sealed partial class BrowserController : IAsyncDisposable
         var tab = Tabs.FindByPrefix(idOrPrefix) ?? throw new InvalidOperationException($"No such tab '{idOrPrefix}'");
         if (tab.IsPinned) return false; // pinned tabs resist close — unpin first
         await ExitPageFullscreenAsync(tab); // a fullscreen page leaves fullscreen first (see PageIsFullscreenAsync)
+        // Windows with the tray icon: closing the last tab sends the window to the tray instead of ending BrAIn. A fresh tab takes
+        // its place first, so the window that comes back from the tray is never empty.
+        var toTray = ClosingHides && Tabs.All.Count == 1;
+        if (toTray)
+        {
+            try { await NewTabAsync(null, ct); }
+            catch (Exception ex) { Log("tray: no fresh tab for the tray (" + ex.Message + "); closing as usual"); toTray = false; }
+        }
+        try { return await CloseTabAsync(tab, ct); }
+        finally
+        {
+            if (toTray) try { InvokeOnUi(() => HideToTray()); } catch { }
+        }
+    }
+
+    private async Task<bool> CloseTabAsync(BrowserTab tab, CancellationToken ct)
+    {
         var wasActive = Tabs.Active?.Id == tab.Id;
         var idx = Tabs.IndexOf(tab.Id);
         if (PerTab) return await ClosePerTabAsync(tab, wasActive, idx, ct);
@@ -2411,6 +2450,7 @@ public sealed partial class BrowserController : IAsyncDisposable
     /// window. Safe to call from any thread.</summary>
     public void CloseAllWindows()
     {
+        _quitting = true; // (Windows: this is not the person closing the window, which would only send it to the tray)
         try
         {
             InvokeOnUi(() =>
@@ -3396,7 +3436,7 @@ public sealed partial class BrowserController : IAsyncDisposable
 
     private object AgentObj() => new { p = _agPaused, n = Volatile.Read(ref _agBusy), t = _agTool, s = _agSeen, k = Volatile.Read(ref _agBlocked) };
 
-    public void AgentBegin(string tool) { _agSeen = true; _agTool = tool; Interlocked.Increment(ref _agBusy); NoteAgentInput(tool, +1); KeepPagesAwake(); PushAgent(); }
+    public void AgentBegin(string tool) { _agSeen = true; _agTool = tool; Interlocked.Increment(ref _agBusy); NoteAgentInput(tool, +1); KeepPagesAwake(); ShowForAgent(); PushAgent(); }
     public void AgentEnd(string? tool = null) { if (Interlocked.Decrement(ref _agBusy) < 0) Interlocked.Exchange(ref _agBusy, 0); NoteAgentInput(tool, -1); AwakeFromNow(); PushAgent(); }
     public void AgentBlocked(string tool) { _agSeen = true; _agTool = tool; Interlocked.Increment(ref _agBlocked); PushAgent(); }
 
@@ -3630,6 +3670,7 @@ public sealed partial class BrowserController : IAsyncDisposable
             rw = _rwOn, rwa = _rwAgent, rwk = _rwKeepMin, rwm = _rwMaxMb, rws = RwSkipList(),
             ghl = _ghostLogins,
             fcr = _fcRemember,
+            fcd = _fcDefaulted,
             keys = _keyBinds,
             welcomed = _welcomed,
             qca = qc.All, qcs = qc.Sites,

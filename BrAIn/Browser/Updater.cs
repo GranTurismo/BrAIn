@@ -425,7 +425,7 @@ public sealed class Updater
             // package carries its own UAC elevation, so one consent prompt shows.
             var script = Path.Combine(dir, "brain-update.cmd");
             WritePrivate(script,
-                $"@echo off\r\nstart /wait \"\" \"{file}\" /S\r\nstart \"\" \"{Path.Combine(root, "BrAIn.exe")}\"\r\ndel \"{file}\"\r\ndel \"%~f0\"\r\n");
+                $"@echo off\r\nstart /wait \"\" \"{file}\" /S\r\nstart \"\" \"{Path.Combine(root, "BrAIn.exe")}\" --window\r\ndel \"{file}\"\r\ndel \"%~f0\"\r\n");
             // the script's path quoted for cmd: /s /c ""<path>"" runs exactly that file, whatever spaces or & ( ) the path holds
             Process.Start(new ProcessStartInfo("cmd.exe", "/s /c \"\"" + script + "\"\"")
             { CreateNoWindow = true, UseShellExecute = false });

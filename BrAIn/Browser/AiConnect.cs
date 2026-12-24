@@ -21,8 +21,10 @@ namespace BrAIn.Browser;
 ///  - GitHub Copilot: ~/.copilot/mcp-config.json ("mcpServers", $COPILOT_HOME moves it), shared by VS Code's Copilot and Copilot CLI.
 ///  - Devin Desktop (formerly Windsurf): ~/.config/devin/mcp_config.json (%APPDATA%\devin on Windows); an older Windsurf install
 ///    keeps ~/.codeium/windsurf/mcp_config.json.
-/// The entry runs `&lt;BrAIn&gt; mcp` on macOS and Linux: that attaches to the BrAIn that is open (and starts one when none is), so the AI
-/// works in the user's own window. Windows has no `mcp` command; there the app starts a BrAIn of its own, as before.
+/// The entry runs `&lt;BrAIn&gt; mcp` on every system: that attaches to the BrAIn that is open (and starts one when none is), so the AI
+/// works in the user's own window, with their tabs and sign-ins. (Up to 1.20 a Windows entry ran the program itself and got a
+/// second BrAIn with an empty profile. Such an entry still counts as ours and now attaches too: Program.cs sees the AI app's pipe.)
+/// An installed Windows copy adds itself to Claude Desktop and Claude Code once, on its first run (<see cref="FirstRunAsync"/>).
 /// Rules:
 ///  - An entry that works is never replaced or removed: a "brain" server the user set up (any command) counts as connected and is
 ///    shown as theirs. Only a "brain" entry whose program no longer exists is replaced. Turning an app off removes only entries that
@@ -219,7 +221,54 @@ internal static partial class AiConnect
             problem = "Move BrAIn to your Applications folder and open it from there first: AI apps can't use the copy on the disk image.";
             return null;
         }
-        return OperatingSystem.IsWindows() ? (exe, Array.Empty<string>()) : (exe, new[] { "mcp" });
+        return (exe, new[] { "mcp" });
+    }
+
+    // ---------------------------------------------------------------- first run (Windows)
+
+    /// <summary>The Claude apps: what an installed copy connects by itself, once.</summary>
+    private static readonly string[] FirstRunApps = ["claude-desktop", "claude-code"];
+
+    /// <summary>
+    /// Once per computer account, for an installed copy (<paramref name="installed"/>): adds BrAIn to Claude Desktop and Claude Code
+    /// when they are here, don't have it yet and were not switched off. Returns what to tell the person, or null when nothing was
+    /// done. A copy run from a build folder never does this: the entry would point at wherever it was built.
+    /// </summary>
+    internal static async Task<string?> FirstRunAsync(bool installed)
+    {
+        if (!installed || _offPath is null) return null;
+        if (Environment.GetEnvironmentVariable("BRAIN_AUTOCONNECT") is "0" or "false") return null;
+        var marker = Path.Combine(Path.GetDirectoryName(_offPath)!, "ai-connect.first-run");
+        if (File.Exists(marker)) return null;
+        var added = new List<AppState>();
+        foreach (var id in FirstRunApps)
+        {
+            bool skip;
+            lock (_off) skip = _off.Contains(id);
+            var before = Status().FirstOrDefault(x => x.Id == id);
+            if (skip || before is not { Found: true, On: false }) continue;
+            var (apps, _) = await ConnectAsync(id);
+            if (apps.FirstOrDefault(x => x.Id == id) is { On: true } now) added.Add(now);
+        }
+        try { File.WriteAllText(marker, DateTimeOffset.UtcNow.ToString("O")); } catch { }
+        if (added.Count == 0) return null;
+        BrowserController.Log("ai connect: first run: added to " + string.Join(", ", added.Select(a => a.Name)));
+        return "Added to " + string.Join(" and ", added.Select(a => a.Name)) + "."
+            + (added.Any(a => a.Reopen) ? " Quit and reopen " + string.Join(" and ", added.Where(a => a.Reopen).Select(a => a.Name)) + " to use it." : "");
+    }
+
+    /// <summary>One or two sentences on what a connect did, for a notification.</summary>
+    internal static string Summary(List<AppState> apps, string? problem)
+    {
+        if (problem is not null) return problem;
+        var found = apps.Where(a => a.Found).ToList();
+        if (found.Count == 0) return "No AI app was found on this computer. Install Claude Desktop or Claude Code, then try again.";
+        var on = found.Where(a => a.On).Select(a => a.Name).ToList();
+        var failed = found.Where(a => !a.On && !a.Skip).Select(a => a.Name + (a.Msg is null ? "" : " " + a.Msg)).ToList();
+        var text = on.Count > 0 ? "Connected: " + string.Join(", ", on) + "." : "";
+        if (failed.Count > 0) text += (text.Length > 0 ? " " : "") + "Not connected: " + string.Join("; ", failed) + ".";
+        if (found.Any(a => a.Added && a.Reopen)) text += " Reopen the apps that were added.";
+        return text.Length > 0 ? text : "Nothing to change.";
     }
 
     // ---------------------------------------------------------------- status

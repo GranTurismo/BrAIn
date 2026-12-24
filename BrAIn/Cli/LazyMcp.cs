@@ -16,6 +16,9 @@ namespace BrAIn.Cli;
 /// <c>brain mcp</c> while no BrAIn is open. AI apps start it with every session, so starting it must not open a browser:
 /// it answers the handshake and the tool list itself (the same tools, saved flows and site APIs included) and opens BrAIn
 /// the first time a tool is actually used. From then on it is a plain pipe to that BrAIn.
+/// On Windows it is every AI app's way in (also while BrAIn is open), and it outlives the BrAIn it talks to: when that one
+/// closes (Quit in the tray, an update) the bridge answers the handshake itself again and the next tool call finds or starts
+/// BrAIn anew, so the AI app's session never has to be restarted.
 /// </summary>
 internal static class LazyMcp
 {
@@ -47,6 +50,9 @@ internal static class LazyMcp
         var done = new ManualResetEventSlim();
         var owed = new HashSet<string>();             // the calls that waited for the start, not yet answered
         var answered = new ManualResetEventSlim(true);
+        var reconnects = OperatingSystem.IsWindows(); // BrAIn closing does not end the bridge: the next call opens it again
+        HashSet<string>? flying = null;               // reconnects: the calls the BrAIn connected now has not answered yet
+        var clientGone = false;
 
         void Settle(string? id)
         {
@@ -89,12 +95,15 @@ internal static class LazyMcp
                 }
                 lock (gate)
                 {
+                    var mine = reconnects ? new HashSet<string>() : null;
                     foreach (var q in queue)
                     {
-                        if (Peek(q) is { Method: "tools/call", Id: { } id }) { owed.Add(id); answered.Reset(); }
+                        if (Peek(q) is { Method: "tools/call", Id: { } id }) { owed.Add(id); answered.Reset(); mine?.Add(id); }
                         s.Send(q);
                     }
                     queue.Clear();
+                    hungUp.Reset();
+                    flying = mine;
                     live = s;
                 }
             }
@@ -115,18 +124,39 @@ internal static class LazyMcp
             settled.Set();
             // BrAIn itself lists the tools from here on: let the client ask again, in case anything differs
             if (initialize is not null) Emit("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n"u8.ToArray());
+            HashSet<string>? sent;
+            lock (gate) sent = ReferenceEquals(live, s) ? flying : null;
             try
             {
                 while (fromBrain.MoveNext())
                 {
                     Emit(fromBrain.Current);
-                    if (!answered.IsSet && Peek(fromBrain.Current) is { Method: null, Id: var id }) Settle(id);
+                    if (sent is null && answered.IsSet) continue;
+                    if (Peek(fromBrain.Current) is not { Method: null, Id: var id }) continue;
+                    if (!answered.IsSet) Settle(id);
+                    if (sent is not null && id is not null) lock (gate) sent.Remove(id);
                 }
             }
             catch { } // the connection broke: the same as BrAIn closing it
-            // BrAIn was closed: end like a plain pipe does
             answered.Set();
             hungUp.Set();
+            if (reconnects && !Volatile.Read(ref clientGone))
+            {
+                // BrAIn was closed but the AI app is still there: the calls it never answered get an answer now, the handshake
+                // and the tool list are answered here again, and the next tool call finds BrAIn or starts it
+                string[] lost;
+                lock (gate)
+                {
+                    lost = sent is null ? Array.Empty<string>() : sent.ToArray();
+                    sent?.Clear();
+                    if (ReferenceEquals(live, s)) { live = null; flying = null; opening = false; }
+                    owed.Clear();
+                }
+                try { s.Dispose(); } catch { }
+                foreach (var id in lost) Emit(Lost(id));
+                return;
+            }
+            // BrAIn was closed: end like a plain pipe does
             done.Set();
         }
 
@@ -140,7 +170,21 @@ internal static class LazyMcp
                     if (method == "notifications/cancelled") Settle(Cancelled(line)); // no answer will come for that one
                     lock (gate)
                     {
-                        if (live is not null) { live.Send(line); continue; }
+                        if (live is not null)
+                        {
+                            if (!reconnects) { live.Send(line); continue; }
+                            try
+                            {
+                                live.Send(line);
+                                if (method == "tools/call" && Peek(line).Id is { } sentId) flying?.Add(sentId);
+                                continue;
+                            }
+                            catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+                            {
+                                // BrAIn went away between two messages: this one is handled as if it had never been open
+                                live = null; flying = null; opening = false;
+                            }
+                        }
                         if (method == "tools/call" || (opening && method == "notifications/cancelled"))
                         {
                             queue.Add(line);
@@ -161,6 +205,7 @@ internal static class LazyMcp
 
             // the client went away (stdin closed): a call that had to wait for BrAIn still gets there and is answered (a script
             // that pipes everything in at once), then the last answers have a moment to arrive
+            Volatile.Write(ref clientGone, true);
             settled.Wait(TimeSpan.FromSeconds(75));
             Socket? s;
             lock (gate) s = live;
@@ -251,6 +296,23 @@ internal static class LazyMcp
             },
         });
     }
+
+    /// <summary>The answer to a tool call that BrAIn had taken but did not answer before it closed. <paramref name="id"/> is the
+    /// call's id as it was written (JSON).</summary>
+    private static byte[] Lost(string id) => Line(new JsonObject
+    {
+        ["jsonrpc"] = "2.0",
+        ["id"] = JsonNode.Parse(id),
+        ["result"] = new JsonObject
+        {
+            ["content"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "text",
+                ["text"] = "BrAIn was closed before this finished, so it may not have happened. Call the tool again: BrAIn opens again by itself.",
+            }),
+            ["isError"] = true,
+        },
+    });
 
     private static byte[] Line(JsonNode message) => Encoding.UTF8.GetBytes(message.ToJsonString() + "\n");
 

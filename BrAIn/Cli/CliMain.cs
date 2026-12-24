@@ -35,9 +35,9 @@ internal static class CliMain
         else Console.OutputEncoding = new UTF8Encoding(false);
         var cmd = args[0];
         var a = args.Skip(1).ToList();
-        if (OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows() && cmd == "view")
         {
-            Console.Error.WriteLine("The brain command is available on macOS and Linux; on Windows, drive BrAIn through its MCP server.");
+            Console.Error.WriteLine("brain view (the browser inside a terminal) is available on macOS and Linux. On Windows BrAIn has its own window: BrAIn.exe start --visible");
             return 2;
         }
         try
@@ -47,7 +47,10 @@ internal static class CliMain
                 case "help": return Help(a.FirstOrDefault());
                 case "start":
                     {
+                        // (Windows has no headless mode: there --visible opens the window instead of starting in the tray)
+                        var visible = a.Contains("--visible");
                         bool? headless = Flag(a, "--headless") ? true : Flag(a, "--visible") ? false : null;
+                        if (visible && OperatingSystem.IsWindows()) a.Add("--visible");
                         // anything else that looks like a flag is the browser's own (--no-fullscreen, --grant-permissions, --no-toolbar …)
                         var extra = a.Where(x => x.StartsWith("--")).ToArray();
                         return ControlClient.StartDaemon(headless, a.FirstOrDefault(x => !x.StartsWith("--")), quiet: false, extra);
@@ -352,6 +355,13 @@ internal static class CliMain
     private static string PicturesDir()
     {
         var tried = new List<string>();
+        if (OperatingSystem.IsWindows())
+        {
+            // %LOCALAPPDATA%\Temp is the user's own
+            var own = Path.Combine(Path.GetTempPath(), "BrAIn-shots");
+            Directory.CreateDirectory(own);
+            return own;
+        }
         if (OperatingSystem.IsMacOS())
         {
             if (Posix.DarwinUserTempDir() is { } mine) tried.Add(mine);
@@ -475,7 +485,9 @@ internal static class CliMain
     private static int Bridge()
     {
         // AI apps start this with every session. While no BrAIn is open it answers on its own and opens one only for a tool call.
-        if (ControlClient.GetInfo() is null) return LazyMcp.Run();
+        // Windows always goes this way: BrAIn lives in the tray there and may be restarted (an update, Quit and open again)
+        // while the AI app keeps its session, so the bridge has to be able to find it again (LazyMcp reconnects).
+        if (OperatingSystem.IsWindows() || ControlClient.GetInfo() is null) return LazyMcp.Run();
         using var sock = ControlClient.TryConnect();
         if (sock is null) { Console.Error.WriteLine("brain mcp: BrAIn is not answering"); return 2; }
         using var ns = new System.Net.Sockets.NetworkStream(sock);

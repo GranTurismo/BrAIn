@@ -18,10 +18,13 @@ internal static class ControlClient
     internal static Socket? TryConnect(string? path = null)
     {
         path ??= ControlPaths.Socket();
-        if (!File.Exists(path)) return null;
+        // (Windows: a socket file is a reparse point that File.Exists does not always see; connecting says it either way)
+        if (!OperatingSystem.IsWindows() && !File.Exists(path)) return null;
         var s = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         try { s.Connect(new UnixDomainSocketEndPoint(path)); }
         catch { s.Dispose(); return null; }
+        // Windows: the socket lives in the user's own profile folder, which no other account can open or write to
+        if (OperatingSystem.IsWindows()) return s;
         // Nothing is sent before the other end is known to be a BrAIn run by this same account: the socket can live in a
         // shared folder (ControlPaths.FallbackDir), where another account could put a listener of its own at that name.
         var peer = Posix.PeerUid(s);
@@ -89,6 +92,7 @@ internal static class ControlClient
         }
         var exe = Environment.ProcessPath;
         if (string.IsNullOrEmpty(exe)) { Console.Error.WriteLine("brain: cannot tell where BrAIn is installed"); return 2; }
+        if (OperatingSystem.IsWindows()) return StartOnWindows(exe, url, quiet, extra);
         var log = ControlPaths.DaemonLog();
         try
         {
@@ -142,6 +146,62 @@ internal static class ControlClient
         return 2;
     }
 
+    /// <summary>Windows: starts the one BrAIn every command and every AI app shares. It starts in the tray (its window opens
+    /// when it is used or asked for) unless <paramref name="extra"/> has --visible, and through the shell, so it inherits none of
+    /// this process's handles: an AI app's pipes must end with the bridge, not live on in the browser.</summary>
+    private static int StartOnWindows(string exe, string? url, bool quiet, string[]? extra)
+    {
+        var args = new List<string> { "--window" };
+        if (extra is null || !extra.Contains("--visible")) args.Add("--background");
+        if (!Browser.Profiles.Current.IsMain) { args.Add("--profile"); args.Add(Browser.Profiles.Current.Id); }
+        foreach (var x in extra ?? []) if (x is not ("--daemon" or "--visible" or "--headless" or "--window" or "--background")) args.Add(x);
+        if (!string.IsNullOrWhiteSpace(url)) args.Add(url);
+        Process? p;
+        try
+        {
+            p = Process.Start(new ProcessStartInfo(exe, string.Join(' ', args.Select(Quote)))
+            {
+                UseShellExecute = true,
+                WorkingDirectory = Path.GetDirectoryName(exe) ?? "",
+            });
+        }
+        catch (Exception ex) { Console.Error.WriteLine($"brain: could not start BrAIn: {ex.Message}"); return 2; }
+        var sw = Stopwatch.StartNew();
+        while (sw.Elapsed < TimeSpan.FromSeconds(60))
+        {
+            Thread.Sleep(250);
+            if (GetInfo() is { } info)
+            {
+                if (info.Failed is { } why)
+                {
+                    Console.Error.WriteLine($"brain: BrAIn started but its browser view did not ({why}). Log: %LOCALAPPDATA%\\BrAIn\\brain.log");
+                    return 2;
+                }
+                if (!info.Ready) continue;
+                Ask("warm", TimeSpan.FromSeconds(20));
+                if (!quiet) Console.Error.WriteLine($"BrAIn is running (pid {info.Pid}).");
+                return 0;
+            }
+            // (the process started here may hand over to a BrAIn that was already starting and exit: only the socket counts)
+            if (p is { HasExited: true } && sw.Elapsed > TimeSpan.FromSeconds(20)) break;
+        }
+        Console.Error.WriteLine("brain: BrAIn did not answer (log: %LOCALAPPDATA%\\BrAIn\\brain.log)");
+        return 2;
+
+        static string Quote(string a) => a.Length > 0 && !a.Any(c => c is ' ' or '\t' or '"') ? a : "\"" + a.Replace("\"", "\\\"") + "\"";
+    }
+
+    private static bool ProcessAlive(int pid)
+    {
+        if (!OperatingSystem.IsWindows()) return Posix.Alive(pid);
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            return !p.HasExited;
+        }
+        catch { return false; }
+    }
+
     internal static int Stop()
     {
         var info = GetInfo();
@@ -151,7 +211,7 @@ internal static class ControlClient
         while (sw.Elapsed < TimeSpan.FromSeconds(15))
         {
             Thread.Sleep(200);
-            if (!Posix.Alive(info.Pid) && TryConnect() is null) { Console.Error.WriteLine("BrAIn stopped."); return 0; }
+            if (!ProcessAlive(info.Pid) && TryConnect() is null) { Console.Error.WriteLine("BrAIn stopped."); return 0; }
         }
         Console.Error.WriteLine($"brain: BrAIn (pid {info.Pid}) is still running after 15 s.");
         return 1;

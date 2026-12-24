@@ -42,6 +42,16 @@ RequestExecutionLevel admin
 !insertmacro MUI_LANGUAGE "English"
 
 Section "Install"
+  ; BrAIn lives in the tray, and AI apps keep "BrAIn.exe mcp" bridges open for as long as they run: none of it may be running
+  ; while its files are replaced. First the polite way (1.21 and newer: the browser saves its tabs and quits), then whatever is
+  ; left. The AI apps start their bridge again by themselves the next time they open a session.
+  IfFileExists "$INSTDIR\${EXE}" 0 +3
+    nsExec::Exec '"$INSTDIR\${EXE}" stop'
+    Pop $0
+  nsExec::Exec 'taskkill /F /IM ${EXE}'
+  Pop $0
+  Sleep 800
+
   SetOutPath "$INSTDIR"
   ; Publish output; skip debug symbols.
   File /r /x "*.pdb" "..\dist\win-publish\*.*"
@@ -91,9 +101,16 @@ done:
 FunctionEnd
 
 Section "Uninstall"
-  ; Kill a running instance so the exe/dlls aren't locked.
-  ExecWait 'taskkill /F /IM ${EXE}' $0
+  ; Quit the running BrAIn (it sits in the tray) and its bridges so the exe/dlls aren't locked.
+  IfFileExists "$INSTDIR\${EXE}" 0 +3
+    nsExec::Exec '"$INSTDIR\${EXE}" stop'
+    Pop $0
+  nsExec::Exec 'taskkill /F /IM ${EXE}'
+  Pop $0
   Sleep 500
+
+  ; "Start with Windows" (the app writes it for the person who runs it)
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APPNAME}"
 
   Delete "$DESKTOP\${APPNAME}.lnk"
   RMDir /r "$SMPROGRAMS\${APPNAME}"

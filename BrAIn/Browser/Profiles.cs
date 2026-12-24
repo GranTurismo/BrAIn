@@ -364,12 +364,13 @@ internal static class Profiles
             BrowserController.Log($"profiles: closing {p.Name} for the update");
             try
             {
-                if (OperatingSystem.IsWindows())
+                // (Windows: closing the main profile's window would only send it to the tray; quit ends it. A BrAIn older than 1.21
+                // has no socket there and gets its window closed, as before.)
+                if (Cli.ControlClient.Ask("quit", TimeSpan.FromSeconds(3), Cli.ControlPaths.Socket(DirOf(p.Id))) is null && OperatingSystem.IsWindows())
                 {
                     using var proc = Process.GetProcessById(pid);
                     proc.CloseMainWindow();
                 }
-                else Cli.ControlClient.Ask("quit", TimeSpan.FromSeconds(3), Cli.ControlPaths.Socket(DirOf(p.Id)));
             }
             catch { /* checked below */ }
         }
@@ -430,6 +431,8 @@ internal static class Profiles
         {
             if (OperatingSystem.IsWindows())
             {
+                // it raises itself, also out of the tray (a hidden window has no handle to find from here)
+                if (Cli.ControlClient.Ask("front", TimeSpan.FromSeconds(3), Cli.ControlPaths.Socket(DirOf(id))) is not null) return;
                 using var proc = Process.GetProcessById(pid);
                 Native.Win32.Raise(proc.MainWindowHandle);
                 return;

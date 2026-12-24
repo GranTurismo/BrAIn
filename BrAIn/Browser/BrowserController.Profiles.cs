@@ -15,6 +15,8 @@ public sealed partial class BrowserController
     {
         var t = Tabs.Active ?? Tabs.All.FirstOrDefault(x => !x.IsClosed);
         if (t is null) return "{\"ok\":false}";
+        // Windows: it may be in the tray (BrowserController.Tray.cs); that also raises it
+        if (IsWindows) { _ = Task.Run(() => ShowFromTray(activate: true)); return "{\"ok\":true}"; }
         _ = RaiseWindowAsync(t);
         return "{\"ok\":true}";
     }
