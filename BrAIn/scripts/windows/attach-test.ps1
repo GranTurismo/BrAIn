@@ -130,7 +130,11 @@ try {
   Check 'one browser and two bridges, no second browser' ((Browsers) -eq 3) "BrAIn processes: $(Browsers)"
 
   # --- starting BrAIn again hands over to the running one
-  $again = [System.Diagnostics.Process]::Start($Exe, 'https://example.org/')
+  # (through the shell, as a double click or a shortcut starts it: with this script's own pipes on its stdin it would be
+  # taken for an AI app and become a bridge)
+  $psi = [System.Diagnostics.ProcessStartInfo]::new($Exe, 'https://example.org/')
+  $psi.UseShellExecute = $true
+  $again = [System.Diagnostics.Process]::Start($psi)
   $ended = $again.WaitForExit(45000)
   Check 'a second start ends by itself' ($ended -and ($again.ExitCode -eq 0)) "ended: $ended"
   if (-not $ended) { try { $again.Kill() } catch {} }
