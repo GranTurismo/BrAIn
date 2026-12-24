@@ -107,8 +107,9 @@ public sealed partial class BrowserController
     }
 
     /// <summary>An AI app started a tool call while the window is in the tray: it comes back, without taking the keyboard from what the
-    /// person is doing, so they see what is done in their browser (and pages draw: a hidden window's page has nothing to take a
-    /// picture of). A window the person has just sent away stays away for two minutes.</summary>
+    /// person is doing, so they see what is done in their browser. (Nothing technical needs it: pages answer and screenshots work
+    /// while the window is hidden, see scripts/windows/attach-test.ps1.) A window the person has just sent away stays away for two
+    /// minutes.</summary>
     private void ShowForAgent()
     {
         if (!_inTray || !_trayOn) return;

@@ -199,7 +199,7 @@ public static class Program
         // gets the bridge to the one running BrAIn instead (WindowsRole), and never reaches this point.
         var clientPipe = StdinIsClientPipe();
         var useStdio = !daemon && clientPipe && (!OperatingSystem.IsWindows() || standalone);
-        var mcp = builder.Services.AddMcpServer();
+        var mcp = builder.Services.AddMcpServer(ToolSet.Configure);
         // stdin wrapped so the moment the client goes away (EOF) is known: the SDK waits for running calls before the session
         // ends, so an approval card or a "your turn" request still open kept a disconnected browser alive for its full 90 s.
         if (useStdio)

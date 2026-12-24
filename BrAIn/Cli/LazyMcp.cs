@@ -237,7 +237,7 @@ internal static class LazyMcp
         services.AddSingleton(Never<FlowService>);
         services.AddSingleton(Never<ApiService>);
         services.AddSingleton(Never<UserScriptStore>);
-        services.AddMcpServer().WithBrainTools();
+        services.AddMcpServer(ToolSet.Configure).WithBrainTools();
         var provider = services.BuildServiceProvider();
         var options = provider.GetRequiredService<IOptions<McpServerOptions>>().Value;
         options.ToolCollection ??= new McpServerPrimitiveCollection<McpServerTool>();

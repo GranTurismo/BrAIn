@@ -103,6 +103,7 @@ try {
   $b1 = Start-Bridge @('mcp')
   $init = Initialize $b1
   Check 'the bridge answers the handshake by itself' ($null -ne $init.serverInfo) ($init | ConvertTo-Json -Compress -Depth 5)
+  Check 'the handshake tells the AI it is in the user''s own browser' ("$($init.instructions)" -match 'browser_new_tab') "$($init.instructions)"
   $tools = Request $b1 'tools/list' @{} 60
   Check 'the bridge lists the tools by itself' (@($tools.tools).Count -gt 30) "tools: $(@($tools.tools).Count)"
   Start-Sleep 2

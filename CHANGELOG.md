@@ -28,6 +28,10 @@ All notable changes to BrAIn. Releases and installers: https://github.com/GranTu
   tray menu do the same for every other AI app, as before.
 - **Windows: starting BrAIn again** while it runs brings its window to the front (also out of the tray), and
   `BrAIn.exe https://example.com` opens that address as a tab in it.
+- **Every platform: AI apps are told whose browser this is.** When an AI app connects, BrAIn now tells it that it is in your
+  own browser, to look at your open tabs first, and to open a tab of its own for its work instead of navigating the tab you
+  are looking at.
+- **`brain show` / `brain hide`**: bring the window to the front, or (Windows) send it to the tray.
 - **Windows: the `brain` command.** `BrAIn.exe mcp`, `start`, `stop`, `status`, `open`, `read`, `snap`, `click`, `tabs`, `call`
   and the rest now work on Windows. BrAIn is a windowed program, so a plain console shows their output only when it is piped
   or redirected (`BrAIn.exe status | more`). `brain view` stays on macOS and Linux.
