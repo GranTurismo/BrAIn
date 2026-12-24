@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using System.Text.Json.Nodes;
 
 namespace BrAIn.Browser.Win;
@@ -18,7 +17,6 @@ namespace BrAIn.Browser.Win;
 ///              HKCU\Software\Microsoft\Windows\CurrentVersion\Run, so Windows' own Startup apps page shows and switches it too.
 /// BRAIN_TRAY=0 runs BrAIn without any of this (closing the window closes BrAIn, as before 1.21).
 /// </summary>
-[SupportedOSPlatform("windows")]
 internal static unsafe partial class WinTray
 {
     private const string ClassName = "BrAInTray";
@@ -56,7 +54,7 @@ internal static unsafe partial class WinTray
             _browser = browser;
             LoadSettings();
             _thread = new Thread(Run) { IsBackground = true, Name = "BrAIn tray" };
-            _thread.SetApartmentState(ApartmentState.STA);
+            if (OperatingSystem.IsWindows()) _thread.SetApartmentState(ApartmentState.STA);
             _thread.Start();
         }
         // An installed copy starts with Windows unless the person said no. A build run from a developer's folder never
@@ -123,6 +121,7 @@ internal static unsafe partial class WinTray
     /// <summary>What Windows runs at sign-in for BrAIn, or null when it has no entry.</summary>
     private static string? AutostartCommand()
     {
+        if (!OperatingSystem.IsWindows()) return null;
         try
         {
             using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey);
@@ -135,6 +134,7 @@ internal static unsafe partial class WinTray
 
     private static void SetAutostart(bool on, bool remember)
     {
+        if (!OperatingSystem.IsWindows()) return;
         var exe = Environment.ProcessPath;
         if (remember) { _autostartChoice = on; SaveSettings(); }
         using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey);
