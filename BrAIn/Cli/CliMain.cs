@@ -18,7 +18,7 @@ internal static class CliMain
     [
         "help", "start", "stop", "status", "open", "new", "back", "forward", "reload", "read", "text", "html", "snap", "find",
         "click", "dblclick", "hover", "drag", "type", "key", "select", "check", "uncheck", "scroll", "wait", "shot", "tabs", "tab", "close",
-        "eval", "cookies", "url", "upload", "downloads", "view", "mcp", "tools", "call", "profiles",
+        "eval", "cookies", "url", "upload", "downloads", "view", "mcp", "tools", "call", "profiles", "show", "hide",
     ];
 
     internal static bool IsCommand(string[] args) => args.Length > 0 && Commands.Contains(args[0]);
@@ -69,6 +69,8 @@ internal static class CliMain
                 case "stop": return ControlClient.Stop();
                 case "status": return Status();
                 case "profiles": return ListProfiles();
+                case "show": return Window("front");
+                case "hide": return Window("hide");
                 case "view": return View.Viewer.Run(a);
                 case "mcp": return Bridge();
             }
@@ -535,6 +537,7 @@ internal static class CliMain
         ("stop", "", "close it"),
         ("status", "", "is it running, and its tabs"),
         ("profiles", "", "the profiles; any command takes --profile <name> (default: the main profile)"),
+        ("show / hide", "", "bring the window to the front / (Windows) send it to the tray, where BrAIn keeps running"),
         ("view", "", "the browser live in this terminal: mouse, keyboard, tabs, address bar (a BrAIn without a window)"),
         ("", "", "Pages"),
         ("open", "<url|words> [-n] [--private]", "go there (-n: in a new tab)"),
@@ -574,6 +577,16 @@ internal static class CliMain
         foreach (var (c, args, _) in HelpRows)
             if (c.Split(" / ").Contains(cmd)) return $"brain {cmd} {args}".TrimEnd();
         return "brain help";
+    }
+
+    /// <summary>`brain show` / `brain hide`: the window, not the browser (which keeps running either way).</summary>
+    private static int Window(string request)
+    {
+        if (request == "front" && !ControlClient.EnsureRunning()) return 2;
+        var answer = ControlClient.Ask(request);
+        if (answer is not { ValueKind: JsonValueKind.Object } o) { Console.Error.WriteLine("BrAIn is not running."); return 3; }
+        if (o.TryGetProperty("error", out var err)) { Console.Error.WriteLine("brain: " + err.GetString()); return 1; }
+        return 0;
     }
 
     /// <summary>`brain profiles`: every profile, the one commands go to, and which are open.</summary>

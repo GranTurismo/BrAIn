@@ -142,6 +142,28 @@ try {
   $tabs = Call $b1 'browser_tabs'
   Check 'its address opened as a tab in the running BrAIn' ($tabs.Text -match 'example\.org') $tabs.Text
 
+  # --- closing the window sends BrAIn to the tray; it keeps running and keeps working there
+  $hide = Run-Cli @('hide') 30
+  Check 'the window goes to the tray' ($hide.Code -eq 0) "exit $($hide.Code): $($hide.Text)"
+  Start-Sleep 1
+  $st = Run-Cli @('status') 30
+  Check 'BrAIn runs on with its window in the tray' ($st.Code -eq 0) "exit $($st.Code): $($st.Text)"
+  $ev = Call $b1 'browser_evaluate' @{ script = '6 * 7' } 60
+  Check 'a page still answers while the window is in the tray' ((-not $ev.IsError) -and ($ev.Text -match '42')) $ev.Text
+  try {
+    $hshot = Call $b2 'browser_screenshot' @{} 45
+    Check 'a screenshot works while the window is in the tray' ((-not $hshot.IsError) -and ($hshot.Images -ge 1)) $hshot.Text
+  } catch { Check 'a screenshot works while the window is in the tray' $false $_.Exception.Message }
+  # closing every tab does not end BrAIn either: a fresh tab takes the last one's place
+  $ids = [regex]::Matches((Call $b1 'browser_tabs').Text, '(?m)^[* ] ([0-9a-f]{8})') | ForEach-Object { $_.Groups[1].Value }
+  foreach ($id in $ids) { $null = Call $b1 'browser_close_tab' @{ id = $id } 60 }
+  Start-Sleep 1
+  $st = Run-Cli @('status') 30
+  $left = (Call $b1 'browser_tabs').Text
+  Check 'closing the last tab keeps BrAIn running with one fresh tab' (($st.Code -eq 0) -and ([regex]::Matches($left, '(?m)^[* ] [0-9a-f]{8}').Count -eq 1)) "exit $($st.Code); $left"
+  $show = Run-Cli @('show') 30
+  Check 'the window comes back from the tray' ($show.Code -eq 0) "exit $($show.Code): $($show.Text)"
+
   # --- BrAIn quits (tray Quit, an update): the app's session lives on and finds it again
   $stop = Run-Cli @('stop') 60
   Check 'stop ends BrAIn' ($stop.Code -eq 0) "exit $($stop.Code): $($stop.Text)"
@@ -174,6 +196,7 @@ if (Test-Path $log) {
   $text = Get-Content $log -Raw
   Check 'full control is on by default' ($text -match 'full control ON') ''
   Check 'it started in the tray' ($text -match 'started in the tray') ''
+  Check 'the log shows the window going to the tray and coming back' (($text -match 'tray: window hidden') -and ($text -match 'tray: window shown\r?\n')) ''
 }
 Write-Host ''
 if ($script:fails -gt 0) { Write-Host "$($script:fails) check(s) failed"; exit 1 }

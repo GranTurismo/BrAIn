@@ -71,6 +71,16 @@ public sealed partial class BrowserController
         return true;
     }
 
+    /// <summary>`brain hide` (control socket): exactly what the window's close button does while the tray keeps BrAIn running.
+    /// Refused when closing would end BrAIn instead.</summary>
+    internal string HideWindow()
+    {
+        if (!ClosingHides) return "{\"error\":\"The window can only be hidden where BrAIn stays in the tray (Windows, with the tray icon on).\"}";
+        try { InvokeOnUi(() => _mainWindow?.Close()); }
+        catch (Exception ex) { return System.Text.Json.JsonSerializer.Serialize(new { error = ex.Message }); }
+        return "{\"ok\":true}";
+    }
+
     /// <summary>Brings the window back from the tray; with <paramref name="activate"/> also to the front (any thread).</summary>
     internal void ShowFromTray(bool activate)
     {

@@ -61,6 +61,7 @@ internal static class ControlPaths
 ///   <c>input JSON</c>     macOS headless: one mouse / key / text event for the invisible window
 ///   <c>front</c>          bring the window to the front (out of the Windows tray when it is hidden there)
 ///   <c>open URL</c>       the same, and open the address in a new tab
+///   <c>hide</c>           Windows: send the window to the tray, as its close button does
 ///   <c>quit</c>           close the browser
 ///
 /// Only the account that runs the browser can connect: the folder is private (0700), the socket is 0600 and the peer's uid is
@@ -212,6 +213,10 @@ internal sealed class ControlServer : IDisposable
                 case "front":
                     // another profile's window asked for this one (Profiles.Open)
                     await Reply(ns, _browser.BringToFront());
+                    break;
+                case "hide":
+                    // what the window's close button does on Windows: into the tray, BrAIn runs on (`brain hide`)
+                    await Reply(ns, _browser.HideWindow());
                     break;
                 case "open" when parts.Length >= 2:
                     {
