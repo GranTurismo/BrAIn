@@ -1,0 +1,177 @@
+<#
+  The Windows attach test: AI apps and the person share ONE BrAIn.
+
+    pwsh BrAIn/scripts/windows/attach-test.ps1 -Exe out\BrAIn.exe
+
+  It talks to BrAIn the way an AI app does (MCP over the bridge's stdin/stdout) and checks that
+    - `BrAIn mcp` answers the handshake and the tool list while no BrAIn is running, and starts none for it
+    - the first tool call starts BrAIn (in the tray) and works
+    - a second AI app, started the pre-1.21 way (the program itself, no `mcp`), lands in the SAME browser: it sees the
+      first one's tab and the cookie set there
+    - starting BrAIn again with an address opens it in the running one and exits
+    - after BrAIn quits, the same bridge finds (starts) it again on the next tool call
+  Run it on a machine where no BrAIn you care about is open: it quits the running one.
+#>
+param([string]$Exe = "out\BrAIn.exe")
+$ErrorActionPreference = 'Stop'
+$Exe = (Resolve-Path $Exe).Path
+$script:fails = 0
+$utf8 = [System.Text.UTF8Encoding]::new($false)
+
+function Check([string]$name, [bool]$ok, [string]$detail = '') {
+  if ($ok) { Write-Host "PASS  $name" } else { Write-Host "FAIL  $name  $detail"; $script:fails++ }
+}
+
+# Runs `BrAIn <args>` to its end and returns its exit code and what it printed.
+function Run-Cli([string[]]$cliArgs, [int]$timeoutSec = 90) {
+  $psi = [System.Diagnostics.ProcessStartInfo]::new($Exe)
+  foreach ($a in $cliArgs) { $psi.ArgumentList.Add($a) }
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.RedirectStandardInput = $true
+  $psi.StandardOutputEncoding = $utf8; $psi.StandardErrorEncoding = $utf8
+  $p = [System.Diagnostics.Process]::Start($psi)
+  $p.StandardInput.Close()
+  $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
+  if (-not $p.WaitForExit($timeoutSec * 1000)) { try { $p.Kill() } catch {}; return @{ Code = -1; Text = "timed out" } }
+  return @{ Code = $p.ExitCode; Text = ($out.Result + $err.Result) }
+}
+
+# An AI app's end of a bridge: the process, its pipes and a request counter.
+function Start-Bridge([string[]]$bridgeArgs) {
+  $psi = [System.Diagnostics.ProcessStartInfo]::new($Exe)
+  foreach ($a in $bridgeArgs) { $psi.ArgumentList.Add($a) }
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+  $psi.StandardInputEncoding = $utf8; $psi.StandardOutputEncoding = $utf8; $psi.StandardErrorEncoding = $utf8
+  $p = [System.Diagnostics.Process]::Start($psi)
+  return @{ P = $p; Id = 0; Pending = $null; Err = $p.StandardError.ReadToEndAsync() }
+}
+
+function Send-Msg($b, $obj) {
+  $b.P.StandardInput.Write(($obj | ConvertTo-Json -Compress -Depth 20) + "`n")
+  $b.P.StandardInput.Flush()
+}
+
+function Request($b, [string]$method, $params, [int]$timeoutSec = 120) {
+  $b.Id++
+  $id = $b.Id
+  Send-Msg $b @{ jsonrpc = '2.0'; id = $id; method = $method; params = $params }
+  $deadline = (Get-Date).AddSeconds($timeoutSec)
+  while ($true) {
+    if ($null -eq $b.Pending) { $b.Pending = $b.P.StandardOutput.ReadLineAsync() }
+    $ms = [int][Math]::Max(1, ($deadline - (Get-Date)).TotalMilliseconds)
+    if (-not $b.Pending.Wait($ms)) { throw "no answer to $method within $timeoutSec s" }
+    $line = $b.Pending.Result
+    $b.Pending = $null
+    if ($null -eq $line) { throw "the bridge closed its output while waiting for $method" }
+    if ($line.Trim().Length -eq 0) { continue }
+    $m = $line | ConvertFrom-Json
+    $names = $m.PSObject.Properties.Name
+    if (($names -contains 'method') -or -not ($names -contains 'id') -or $m.id -ne $id) { continue }
+    if ($names -contains 'error') { throw "$method failed: $($m.error.message)" }
+    return $m.result
+  }
+}
+
+function Initialize($b) {
+  $r = Request $b 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'attach-test'; version = '1' } } 60
+  Send-Msg $b @{ jsonrpc = '2.0'; method = 'notifications/initialized' }
+  return $r
+}
+
+# One tool call; returns its text and whether the tool said it failed.
+function Call($b, [string]$tool, $toolArgs = @{}, [int]$timeoutSec = 150) {
+  $r = Request $b 'tools/call' @{ name = $tool; arguments = $toolArgs } $timeoutSec
+  $text = (@($r.content) | Where-Object { $_.type -eq 'text' } | ForEach-Object { $_.text }) -join "`n"
+  $images = @(@($r.content) | Where-Object { $_.type -eq 'image' }).Count
+  $isError = ($r.PSObject.Properties.Name -contains 'isError') -and $r.isError
+  return @{ Text = $text; IsError = [bool]$isError; Images = $images }
+}
+
+function Browsers { @(Get-Process BrAIn -ErrorAction SilentlyContinue).Count }
+
+$b1 = $null; $b2 = $null
+try {
+  # --- nothing is running
+  $null = Run-Cli @('stop') 40
+  Get-Process BrAIn -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep 1
+  $st = Run-Cli @('status') 30
+  Check 'status says BrAIn is not running' ($st.Code -eq 3) "exit $($st.Code): $($st.Text)"
+
+  # --- an AI app opens its session: no browser starts for that
+  $b1 = Start-Bridge @('mcp')
+  $init = Initialize $b1
+  Check 'the bridge answers the handshake by itself' ($null -ne $init.serverInfo) ($init | ConvertTo-Json -Compress -Depth 5)
+  $tools = Request $b1 'tools/list' @{} 60
+  Check 'the bridge lists the tools by itself' (@($tools.tools).Count -gt 30) "tools: $(@($tools.tools).Count)"
+  Start-Sleep 2
+  Check 'no browser was started for the handshake' ((Browsers) -eq 1) "BrAIn processes: $(Browsers)"
+
+  # --- the first tool call starts BrAIn, in the tray, and works
+  $nav = Call $b1 'browser_navigate' @{ url = 'https://example.com/' } 240
+  Check 'the first tool call starts BrAIn and navigates' (-not $nav.IsError) $nav.Text
+  $st = Run-Cli @('status') 30
+  Check 'status says BrAIn is running' (($st.Code -eq 0) -and ($st.Text -match 'is running')) "exit $($st.Code): $($st.Text)"
+  $ck = Call $b1 'browser_evaluate' @{ script = "document.cookie = 'attachtest=yes; max-age=3600; path=/'; document.cookie" }
+  Check 'a cookie is set in the first app''s tab' ((-not $ck.IsError) -and ($ck.Text -match 'attachtest=yes')) $ck.Text
+  $shot = Call $b1 'browser_screenshot' @{} 90
+  Check 'a screenshot comes back' ((-not $shot.IsError) -and ($shot.Images -ge 1)) $shot.Text
+
+  # --- a second AI app, started the old way (no `mcp`): the same browser, the same tabs, the same sign-ins
+  $b2 = Start-Bridge @()
+  $null = Initialize $b2
+  $tabs = Call $b2 'browser_tabs'
+  Check 'the second app sees the first app''s tab' ((-not $tabs.IsError) -and ($tabs.Text -match 'example\.com')) $tabs.Text
+  $nt = Call $b2 'browser_new_tab' @{ url = 'https://example.com/' }
+  Check 'the second app opens a tab of its own' (-not $nt.IsError) $nt.Text
+  $ck2 = Call $b2 'browser_evaluate' @{ script = 'document.cookie' }
+  Check 'the new tab has the cookie from the other tab (one shared profile)' ((-not $ck2.IsError) -and ($ck2.Text -match 'attachtest=yes')) $ck2.Text
+  Check 'one browser and two bridges, no second browser' ((Browsers) -eq 3) "BrAIn processes: $(Browsers)"
+
+  # --- starting BrAIn again hands over to the running one
+  $again = [System.Diagnostics.Process]::Start($Exe, 'https://example.org/')
+  $ended = $again.WaitForExit(45000)
+  Check 'a second start ends by itself' ($ended -and ($again.ExitCode -eq 0)) "ended: $ended"
+  if (-not $ended) { try { $again.Kill() } catch {} }
+  Start-Sleep 3
+  $tabs = Call $b1 'browser_tabs'
+  Check 'its address opened as a tab in the running BrAIn' ($tabs.Text -match 'example\.org') $tabs.Text
+
+  # --- BrAIn quits (tray Quit, an update): the app's session lives on and finds it again
+  $stop = Run-Cli @('stop') 60
+  Check 'stop ends BrAIn' ($stop.Code -eq 0) "exit $($stop.Code): $($stop.Text)"
+  Start-Sleep 2
+  Check 'the bridges outlive the browser' ((-not $b1.P.HasExited) -and (-not $b2.P.HasExited)) "b1 exited: $($b1.P.HasExited), b2 exited: $($b2.P.HasExited)"
+  $tools = Request $b1 'tools/list' @{} 60
+  Check 'the bridge still lists the tools' (@($tools.tools).Count -gt 30) "tools: $(@($tools.tools).Count)"
+  $back = Call $b1 'browser_navigate' @{ url = 'https://example.com/' } 240
+  Check 'the next tool call starts BrAIn again' (-not $back.IsError) $back.Text
+  $ck3 = Call $b1 'browser_evaluate' @{ script = 'document.cookie' }
+  Check 'the cookie survived the restart (the saved profile, not a temporary one)' ((-not $ck3.IsError) -and ($ck3.Text -match 'attachtest=yes')) $ck3.Text
+}
+catch {
+  Write-Host "FAIL  the test stopped: $($_.Exception.Message)"
+  $script:fails++
+}
+finally {
+  foreach ($b in @($b1, $b2)) {
+    if ($null -eq $b) { continue }
+    try { $b.P.StandardInput.Close() } catch {}
+    if (-not $b.P.WaitForExit(15000)) { Write-Host "note: a bridge did not end after its app went away"; try { $b.P.Kill() } catch {} }
+  }
+  $null = Run-Cli @('stop') 40
+  Start-Sleep 1
+  Get-Process BrAIn -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
+$log = Join-Path $env:LOCALAPPDATA 'BrAIn\brain.log'
+if (Test-Path $log) {
+  $text = Get-Content $log -Raw
+  Check 'full control is on by default' ($text -match 'full control ON') ''
+  Check 'it started in the tray' ($text -match 'started in the tray') ''
+}
+Write-Host ''
+if ($script:fails -gt 0) { Write-Host "$($script:fails) check(s) failed"; exit 1 }
+Write-Host 'all checks passed'
+exit 0
