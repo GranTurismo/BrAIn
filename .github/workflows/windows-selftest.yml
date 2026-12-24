@@ -2,7 +2,8 @@ name: Windows tab self-test
 
 # Builds the Windows exe and runs `BrAIn.exe --selftest-tabs` on a hosted Windows runner (WebView2
 # runtime preinstalled): state surviving a tab switch, view eviction + restore, private tabs.
-# Then the attach test (scripts/windows/attach-test.ps1): AI apps attach to the one running BrAIn.
+# Then the attach test (scripts/windows/attach-test.ps1): AI apps attach to the one running BrAIn,
+# and the same from inside an app package (scripts/windows/packaged-attach-test.ps1), as Claude Desktop is installed.
 # The installer is built too and kept as an artifact, so a branch can be tried on a real PC.
 on:
   workflow_dispatch:
@@ -33,6 +34,9 @@ jobs:
       - name: Attach test (AI apps share the one running BrAIn)
         shell: pwsh
         run: pwsh -NoProfile -File BrAIn/scripts/windows/attach-test.ps1 -Exe out\BrAIn.exe
+      - name: Attach test from inside an app package (how Claude Desktop is installed)
+        shell: pwsh
+        run: pwsh -NoProfile -File BrAIn/scripts/windows/packaged-attach-test.ps1 -Exe out\BrAIn.exe
       - name: Build the installer
         shell: pwsh
         run: |
