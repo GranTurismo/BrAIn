@@ -2,6 +2,88 @@
 
 All notable changes to BrAIn. Releases and installers: https://github.com/GranTurismo/BrAIn/releases
 
+## 1.21.1 — 2026-12-24
+
+**Scope:** **Windows** only.
+
+### Fixed
+- **Claude Desktop could not reach the BrAIn that was open.** Every tool call ended in *BrAIn could not be opened*, although
+  BrAIn was running. Claude Desktop is installed as a Windows app package (MSIX), and Windows gives such an app, and every
+  program it starts (so also its `BrAIn.exe mcp`), its own view of `%LOCALAPPDATA%`. BrAIn's control socket was a file in
+  there (`%LOCALAPPDATA%\BrAIn\brain.sock`), and a Unix socket cannot be connected to through that view (`WSAEINVAL`, "An
+  invalid argument was supplied"). The socket is now in `%USERPROFILE%\.brain\`, outside AppData, where a packaged app
+  and everything else see the same file. That folder is as private as the old place: it is inside your own user folder.
+- **No more hidden BrAIns left behind.** When the bridge could not reach BrAIn it started one, which could not reach the
+  first one either and then started *next to it*: in the tray, with a temporary profile, signed out, and unreachable. Each
+  failed tool call left one more. A BrAIn that is started for the tray while another one holds the profile now ends instead,
+  and says why in the log. (Started by hand it still opens next to a stuck one, as before.)
+- A BrAIn started in the moment the previous one was still closing now waits for it and takes over, instead of giving up on
+  the profile after 20 seconds.
+
+### Changed
+- **The log says what the bridge did.** `%LOCALAPPDATA%\BrAIn\brain.log` now has a line when an AI app's bridge starts
+  (whether it runs inside an app package, and which socket it uses), when it attaches, and when it cannot, with the socket
+  error's name and number. The answer an AI app gets when BrAIn could not be opened carries the reason too.
+- New in CI: `scripts/windows/packaged-attach-test.ps1` runs the AI app's side inside a throwaway app package, which is the
+  case the 1.21.0 test did not cover.
+
+## 1.21.0 — 2026-12-24
+
+**Scope:** almost all of it is **Windows**. Two additions are for **every platform**: trusted sites, and what AI apps are
+told when they connect. macOS and Linux are otherwise as they were.
+
+### Added
+- **Windows: one BrAIn, and your AI works in it.** Up to 1.20 every AI app started a BrAIn of its own. While your own BrAIn
+  was open, that second one could not use your saved profile, so the AI got an empty browser: signed out of everything, none
+  of your tabs. Now there is one BrAIn per profile and AI apps attach to it, as on macOS and Linux:
+  - The AI has **your sign-ins and cookies**. A tab it opens is a tab in your window, already logged in where you are.
+  - It can **use the tabs you opened yourself**: `browser_tabs` lists them all, and every tool takes a tab id.
+  - **Several AI apps at once** share the same browser.
+  - An entry made by an older version (the app runs `BrAIn.exe` with no `mcp`) now attaches too. Nothing has to be redone.
+  - When BrAIn is closed or updated, the AI app's session stays alive: its next tool call opens BrAIn again.
+- **Windows: BrAIn stays running, in the tray.** Closing the window (or its last tab) hides it; the tabs and their pages stay
+  alive. Click the tray icon to get the window back, right-click for the menu: *Open*, *New tab*, *Connect Claude and my
+  other AI apps*, *Sites where AI doesn't ask me first…*, *AI never asks me, on any site (full access)*, *Start with
+  Windows*, *Keep running when I close the window*, *Quit*.
+  An AI app that works while the window is hidden leaves it hidden: BrAIn never pops up by itself. Open it from the tray
+  icon when you want to watch.
+- **Windows: starts with Windows.** An installed BrAIn starts in the tray when you sign in. The tray menu, or Windows'
+  own *Startup apps* page, turns that off.
+- **Windows: connects itself to Claude.** The first time an installed BrAIn runs, it adds itself to Claude Desktop and Claude
+  Code when they are on the computer (reopen Claude Desktop once afterwards). *Connect your AI* on the new tab page and the
+  tray menu do the same for every other AI app, as before.
+- **Windows: starting BrAIn again** while it runs brings its window to the front (also out of the tray), and
+  `BrAIn.exe https://example.com` opens that address as a tab in it.
+- **Every platform: trusted sites.** A list of sites where your AI acts without asking you first. Everywhere else BrAIn
+  still shows its card before the AI pays, deletes, sends or agrees to something, and waits for you.
+  - The list is a text file, `trusted-sites.txt` in the profile's data folder, one site per line. On Windows the tray menu
+    opens it (*Sites where AI doesn't ask me first…*). Save it and BrAIn uses the new list at once.
+  - `credo.ge` is that host only. `*.credo.ge` is credo.ge and everything under it. A `*` elsewhere stands for any
+    characters (`mail*.credo.ge`). An address works too (`https://mail.credo.ge/inbox`).
+  - A line with only `*`, or a whole top-level domain (`*.com`), is not accepted: every site is what full control is for.
+  - No AI tool can read or change the list. What is only ever allowed once (showing a site's real login tokens) still asks
+    on a trusted site, and saved passwords and credential files stay out of reach.
+  - It says where the AI may act unasked, not what it read before: a misleading page elsewhere can still send it to a
+    trusted site. List the sites where that is acceptable to you.
+- **Full control stays off by default**, as before. On Windows the tray menu can turn it on (after the same warning as the
+  toolbar's) and off.
+- **Every platform: AI apps are told whose browser this is.** When an AI app connects, BrAIn now tells it that it is in your
+  own browser, to look at your open tabs first, and to open a tab of its own for its work instead of navigating the tab you
+  are looking at.
+- **`brain show` / `brain hide`**: bring the window to the front, or (Windows) send it to the tray.
+- **Windows: the `brain` command.** `BrAIn.exe mcp`, `start`, `stop`, `status`, `open`, `read`, `snap`, `click`, `tabs`, `call`
+  and the rest now work on Windows. BrAIn is a windowed program, so a plain console shows their output only when it is piped
+  or redirected (`BrAIn.exe status | more`). `brain view` stays on macOS and Linux.
+
+### Changed
+- **Windows: `BrAIn.exe` started by an AI app is a bridge**, not a browser. The pre-1.21 behaviour (a BrAIn of its own for
+  that app, closed when the app disconnects) is `BrAIn.exe --standalone`.
+- **Windows: the installer** quits a running BrAIn (and the bridges AI apps hold open) before it replaces the files.
+
+### Notes
+- `BRAIN_TRAY=0` runs BrAIn without the tray: closing the window closes BrAIn, as before.
+- Other profiles' windows have no tray icon and close as before.
+
 ## 1.20.0 — 2026-12-24
 
 **Scope:** the change is for **Windows** PCs that belong to a company. macOS, Linux and other Windows PCs get the new

@@ -901,7 +901,7 @@ public sealed class BrowserTools(BrowserController browser)
         return "switched";
     }
 
-    [McpServerTool(Name = "browser_close_tab"), Description("Close a tab by id. Closing the last tab exits BrAIn.")]
+    [McpServerTool(Name = "browser_close_tab"), Description("Close a tab by id. Closing the last tab closes BrAIn (on Windows its window goes to the tray instead and a fresh tab takes the last one's place).")]
     public async Task<string> CloseTab(
         [Description("Tab id or prefix")] string id,
         CancellationToken ct = default)

@@ -203,12 +203,13 @@ internal static class Win32
 
     /// <summary>The window's first size is given in pixels, so on a screen set to 150 or 200 % it came out far too small (720 points wide,
     /// with the close button outside it). Same size in points everywhere, centred, never larger than the screen.</summary>
-    internal static void SizeForScreen(IntPtr hwnd, int width, int height)
+    /// <param name="always">Also on a screen at 100 %: the window was made off the screen (a start in the tray) and has no place yet.</param>
+    internal static void SizeForScreen(IntPtr hwnd, int width, int height, bool always = false)
     {
         try
         {
-            var scale = GetDpiForWindow(hwnd) / 96.0;
-            if (scale <= 1 || !SystemParametersInfo(0x0030 /*SPI_GETWORKAREA*/, 0, out var r, 0)) return;
+            var scale = Math.Max(1, GetDpiForWindow(hwnd) / 96.0);
+            if ((scale <= 1 && !always) || !SystemParametersInfo(0x0030 /*SPI_GETWORKAREA*/, 0, out var r, 0)) return;
             int sw = r.Right - r.Left, sh = r.Bottom - r.Top;
             int w = (int)Math.Min(width * scale, sw * 0.94), h = (int)Math.Min(height * scale, sh * 0.94);
             SetWindowPos(hwnd, IntPtr.Zero, r.Left + (sw - w) / 2, r.Top + (sh - h) / 2, w, h, SwpNoZOrder | 0x0010 /*no activation*/);

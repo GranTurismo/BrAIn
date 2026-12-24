@@ -11,6 +11,8 @@ namespace BrAIn.Browser;
 ///   - it may turn Ghost mode off even when the user turned it on.
 /// Saved passwords stay out of reach, and Pause / Cancel agent keep working.
 ///
+/// For single sites the user can do without the questions in a narrower way: the trusted sites list (Mcp/Seatbelt.cs).
+///
 /// By default it is not saved: it ends after the chosen time or when BrAIn closes. The user can
 /// instead pick "never" in the warning (fullctl:on:always) and it is remembered — prefs.json "fcr" —
 /// so it is on again at every launch until the user turns it off (turning it off forgets it).
@@ -45,11 +47,25 @@ public sealed partial class BrowserController
     /// <summary>The remembered choice from prefs.json: when the user chose "never", it starts on again.</summary>
     private void LoadFullControlPref(System.Text.Json.JsonElement prefs)
     {
+        if (prefs.TryGetProperty("fcd", out var fcd) && fcd.ValueKind == System.Text.Json.JsonValueKind.True) { _fcUndoDefault = true; return; }
         if (!prefs.TryGetProperty("fcr", out var fcr) || fcr.ValueKind != System.Text.Json.JsonValueKind.True) return;
         _fcRemember = true;
         Interlocked.Exchange(ref _fcUntilMs, 0);
         _fcOn = true;
         Log("full control ON (remembered from the last time; turn it off from the toolbar to forget it)");
+    }
+
+    /// <summary>An unreleased 1.21 build turned full control on by itself and noted that in prefs.json ("fcd"). That default was
+    /// withdrawn (trusted sites took its place, Mcp/Seatbelt.cs): a profile carrying the note starts with full control off again,
+    /// once, and the note goes at the next save. Whoever wants it on turns it on, as before.</summary>
+    private bool _fcUndoDefault;
+
+    private void UndoFullControlDefault()
+    {
+        if (!_fcUndoDefault) return;
+        _fcUndoDefault = false;
+        Log("full control: an earlier build had turned it on by itself; it is off again (turn it on from the toolbar or the tray menu if you want it)");
+        try { SavePrefs(); } catch (Exception ex) { Log("prefs: " + ex.Message); }
     }
 
     // MCP tools that produce real mouse / keyboard input. On macOS that input is posted at the OS

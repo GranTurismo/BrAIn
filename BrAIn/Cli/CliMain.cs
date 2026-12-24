@@ -18,7 +18,7 @@ internal static class CliMain
     [
         "help", "start", "stop", "status", "open", "new", "back", "forward", "reload", "read", "text", "html", "snap", "find",
         "click", "dblclick", "hover", "drag", "type", "key", "select", "check", "uncheck", "scroll", "wait", "shot", "tabs", "tab", "close",
-        "eval", "cookies", "url", "upload", "downloads", "view", "mcp", "tools", "call", "profiles",
+        "eval", "cookies", "url", "upload", "downloads", "view", "mcp", "tools", "call", "profiles", "show", "hide",
     ];
 
     internal static bool IsCommand(string[] args) => args.Length > 0 && Commands.Contains(args[0]);
@@ -32,12 +32,23 @@ internal static class CliMain
             Console.SetOut(new StreamWriter(new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(1, false), FileAccess.Write, 1), new UTF8Encoding(false)) { AutoFlush = true });
             Console.SetError(new StreamWriter(new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(2, false), FileAccess.Write, 1), new UTF8Encoding(false)) { AutoFlush = true });
         }
-        else Console.OutputEncoding = new UTF8Encoding(false);
+        else
+        {
+            // Started by an AI app or a script there is no console at all (BrAIn is a windowed program), and asking for its
+            // code page then fails: the pipes get plain UTF-8 either way.
+            try { Console.OutputEncoding = new UTF8Encoding(false); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            try
+            {
+                Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
+                Console.SetError(new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
         var cmd = args[0];
         var a = args.Skip(1).ToList();
-        if (OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows() && cmd == "view")
         {
-            Console.Error.WriteLine("The brain command is available on macOS and Linux; on Windows, drive BrAIn through its MCP server.");
+            Console.Error.WriteLine("brain view (the browser inside a terminal) is available on macOS and Linux. On Windows BrAIn has its own window: BrAIn.exe start --visible");
             return 2;
         }
         try
@@ -47,7 +58,10 @@ internal static class CliMain
                 case "help": return Help(a.FirstOrDefault());
                 case "start":
                     {
+                        // (Windows has no headless mode: there --visible opens the window instead of starting in the tray)
+                        var visible = a.Contains("--visible");
                         bool? headless = Flag(a, "--headless") ? true : Flag(a, "--visible") ? false : null;
+                        if (visible && OperatingSystem.IsWindows()) a.Add("--visible");
                         // anything else that looks like a flag is the browser's own (--no-fullscreen, --grant-permissions, --no-toolbar …)
                         var extra = a.Where(x => x.StartsWith("--")).ToArray();
                         return ControlClient.StartDaemon(headless, a.FirstOrDefault(x => !x.StartsWith("--")), quiet: false, extra);
@@ -55,6 +69,8 @@ internal static class CliMain
                 case "stop": return ControlClient.Stop();
                 case "status": return Status();
                 case "profiles": return ListProfiles();
+                case "show": return Window("front");
+                case "hide": return Window("hide");
                 case "view": return View.Viewer.Run(a);
                 case "mcp": return Bridge();
             }
@@ -352,6 +368,13 @@ internal static class CliMain
     private static string PicturesDir()
     {
         var tried = new List<string>();
+        if (OperatingSystem.IsWindows())
+        {
+            // %LOCALAPPDATA%\Temp is the user's own
+            var own = Path.Combine(Path.GetTempPath(), "BrAIn-shots");
+            Directory.CreateDirectory(own);
+            return own;
+        }
         if (OperatingSystem.IsMacOS())
         {
             if (Posix.DarwinUserTempDir() is { } mine) tried.Add(mine);
@@ -475,7 +498,9 @@ internal static class CliMain
     private static int Bridge()
     {
         // AI apps start this with every session. While no BrAIn is open it answers on its own and opens one only for a tool call.
-        if (ControlClient.GetInfo() is null) return LazyMcp.Run();
+        // Windows always goes this way: BrAIn lives in the tray there and may be restarted (an update, Quit and open again)
+        // while the AI app keeps its session, so the bridge has to be able to find it again (LazyMcp reconnects).
+        if (OperatingSystem.IsWindows() || ControlClient.GetInfo() is null) return LazyMcp.Run();
         using var sock = ControlClient.TryConnect();
         if (sock is null) { Console.Error.WriteLine("brain mcp: BrAIn is not answering"); return 2; }
         using var ns = new System.Net.Sockets.NetworkStream(sock);
@@ -512,6 +537,7 @@ internal static class CliMain
         ("stop", "", "close it"),
         ("status", "", "is it running, and its tabs"),
         ("profiles", "", "the profiles; any command takes --profile <name> (default: the main profile)"),
+        ("show / hide", "", "bring the window to the front / (Windows) send it to the tray, where BrAIn keeps running"),
         ("view", "", "the browser live in this terminal: mouse, keyboard, tabs, address bar (a BrAIn without a window)"),
         ("", "", "Pages"),
         ("open", "<url|words> [-n] [--private]", "go there (-n: in a new tab)"),
@@ -551,6 +577,16 @@ internal static class CliMain
         foreach (var (c, args, _) in HelpRows)
             if (c.Split(" / ").Contains(cmd)) return $"brain {cmd} {args}".TrimEnd();
         return "brain help";
+    }
+
+    /// <summary>`brain show` / `brain hide`: the window, not the browser (which keeps running either way).</summary>
+    private static int Window(string request)
+    {
+        if (request == "front" && !ControlClient.EnsureRunning()) return 2;
+        var answer = ControlClient.Ask(request);
+        if (answer is not { ValueKind: JsonValueKind.Object } o) { Console.Error.WriteLine("BrAIn is not running."); return 3; }
+        if (o.TryGetProperty("error", out var err)) { Console.Error.WriteLine("brain: " + err.GetString()); return 1; }
+        return 0;
     }
 
     /// <summary>`brain profiles`: every profile, the one commands go to, and which are open.</summary>

@@ -2,9 +2,15 @@ name: Windows tab self-test
 
 # Builds the Windows exe and runs `BrAIn.exe --selftest-tabs` on a hosted Windows runner (WebView2
 # runtime preinstalled): state surviving a tab switch, view eviction + restore, private tabs.
+# Then the attach test (scripts/windows/attach-test.ps1): AI apps attach to the one running BrAIn,
+# and the same from inside an app package (scripts/windows/packaged-attach-test.ps1), as Claude Desktop is installed.
+# The installer is built too and kept as an artifact, so a branch can be tried on a real PC.
 on:
   workflow_dispatch:
   pull_request:
+    paths: ['BrAIn/**', '.github/workflows/windows-selftest.yml']
+  push:
+    branches: ['windows-always-on']
     paths: ['BrAIn/**', '.github/workflows/windows-selftest.yml']
 
 jobs:
@@ -25,6 +31,27 @@ jobs:
           if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Error 'self-test timed out'; exit 1 }
           Write-Host "exit code: $($p.ExitCode)"
           exit $p.ExitCode
+      - name: Attach test (AI apps share the one running BrAIn)
+        shell: pwsh
+        run: pwsh -NoProfile -File BrAIn/scripts/windows/attach-test.ps1 -Exe out\BrAIn.exe
+      - name: Attach test from inside an app package (how Claude Desktop is installed)
+        shell: pwsh
+        run: pwsh -NoProfile -File BrAIn/scripts/windows/packaged-attach-test.ps1 -Exe out\BrAIn.exe
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $ver = ([xml](Get-Content BrAIn/BrAIn.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          dotnet publish BrAIn/BrAIn.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false -o BrAIn/dist/win-publish
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $nsis)) { choco install nsis -y --no-progress }
+          Push-Location BrAIn/scripts
+          & $nsis "-DVERSION=$ver" installer-win.nsi
+          Pop-Location
+          Get-ChildItem BrAIn/dist/*.exe | ForEach-Object { "{0}  {1:N1} MB  sha256 {2}" -f $_.Name, ($_.Length / 1MB), (Get-FileHash $_.FullName -Algorithm SHA256).Hash }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BrAIn-Setup-x64
+          path: BrAIn/dist/BrAIn-Setup-*.exe
       - name: Collect logs
         if: always()
         shell: pwsh
@@ -32,6 +59,7 @@ jobs:
           New-Item -ItemType Directory -Force logs | Out-Null
           Copy-Item "$env:LOCALAPPDATA\BrAIn\selftest-tabs.txt", "$env:LOCALAPPDATA\BrAIn\brain.log" -Destination logs -ErrorAction SilentlyContinue
           if (Test-Path logs\selftest-tabs.txt) { Get-Content logs\selftest-tabs.txt }
+          if (Test-Path logs\brain.log) { Write-Host '--- the end of brain.log'; Get-Content logs\brain.log -Tail 120 }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
