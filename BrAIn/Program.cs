@@ -361,12 +361,26 @@ public static class Program
                         Cli.ControlClient.Ask(url is null ? "front" : "open " + url, TimeSpan.FromSeconds(15));
                     return 0;
                 }
-                if (!first) Thread.Sleep(250);
-            } while (DateTime.UtcNow < until);
+                if (!first)
+                {
+                    // the one that held the profile may have been closing: once it is gone, this start is the browser
+                    try { first = s_single.WaitOne(250); }
+                    catch (AbandonedMutexException) { first = true; }
+                }
+            } while (!first && DateTime.UtcNow < until);
             if (!first)
             {
-                // The other one never answered (older than 1.21, a --standalone copy, or stuck): start anyway, as before
-                BrowserController.Log("another BrAIn holds this profile but does not answer; starting next to it");
+                var why = $"nothing answers on {Cli.ControlPaths.Socket()} ({Cli.ControlClient.LastError ?? "no reply"}); this start is {Cli.WinPackage.Describe()}";
+                if (args.Contains("--background"))
+                {
+                    // Started for the tray (by an AI app's bridge, or by Windows at sign-in). A second BrAIn next to the one that
+                    // holds the profile gets a temporary profile and no socket: hidden, signed out, and out of everybody's reach.
+                    // Up to 1.21.0 every failed tool call left one of those behind.
+                    BrowserController.Log("another BrAIn holds this profile but does not answer: " + why + ". Started for the tray, so no second BrAIn is started next to it");
+                    return 3;
+                }
+                // The other one never answered (older than 1.21, or stuck): start anyway, as before
+                BrowserController.Log("another BrAIn holds this profile but does not answer: " + why + ". Starting next to it");
                 s_single.Dispose();
                 s_single = null;
             }

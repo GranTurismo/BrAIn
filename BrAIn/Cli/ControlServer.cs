@@ -25,12 +25,38 @@ internal static class ControlPaths
     /// <summary>The socket of the BrAIn running the profile kept in <paramref name="storeDir"/>.</summary>
     internal static string Socket(string storeDir)
     {
+        if (OperatingSystem.IsWindows() && WindowsSocket(storeDir) is { } w) return w;
         var p = Path.Combine(storeDir, "brain.sock");
         if (Encoding.UTF8.GetByteCount(p) < 100) return p; // sun_path holds 104 (macOS) / 108 (Linux) bytes
         // a data folder with a very long path: a short private place, named after that folder so two never share a socket
         var tag = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(storeDir)))[..12].ToLowerInvariant();
         return Path.Combine(FallbackDir(), tag + ".sock");
     }
+
+    /// <summary>
+    /// Windows: the socket is kept out of %LOCALAPPDATA%, in <c>%USERPROFILE%\.brain</c>, named after the data folder it
+    /// belongs to. An AI app installed as an app package (MSIX: Claude Desktop) and every program it starts, its
+    /// <c>BrAIn.exe mcp</c> included, get the package's own view of AppData, and a Unix socket cannot be connected to through
+    /// that view (WSAEINVAL, "An invalid argument was supplied"). Up to 1.21.0 the socket was <c>brain.sock</c> in the data
+    /// folder, so such an app never reached the BrAIn that was open. The user's profile folder outside AppData is the same
+    /// folder for everybody, and as private: other accounts cannot open it.
+    /// </summary>
+    private static string? WindowsSocket(string storeDir)
+    {
+        try
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (string.IsNullOrEmpty(home)) return null;
+            var key = Path.TrimEndingDirectorySeparator(Path.GetFullPath(storeDir)).ToLowerInvariant();
+            var tag = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..12].ToLowerInvariant();
+            var p = Path.Combine(home, ".brain", tag + ".sock");
+            return Encoding.UTF8.GetByteCount(p) < 100 ? p : null; // sun_path holds 108 bytes on Windows
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Windows: where 1.21.0 kept the socket (see <see cref="WindowsSocket"/>).</summary>
+    internal static string OldWindowsSocket(string storeDir) => Path.Combine(storeDir, "brain.sock");
 
     /// <summary>The short folder for the sockets of data folders with long paths (every profile but the main one on macOS).
     /// It can sit where other accounts may create things (TMPDIR may be /tmp), so the browser only listens there once
@@ -66,6 +92,7 @@ internal static class ControlPaths
 ///
 /// Only the account that runs the browser can connect: the folder is private (0700), the socket is 0600 and the peer's uid is
 /// checked. That gives nothing a same-user program could not already do by starting BrAIn as an MCP server itself.
+/// (Windows: the socket is in %USERPROFILE%\.brain, see <see cref="ControlPaths.Socket(string)"/> for why it is not in AppData.)
 /// </summary>
 internal sealed class ControlServer : IDisposable
 {
@@ -90,8 +117,13 @@ internal sealed class ControlServer : IDisposable
         try
         {
             var dir = Path.GetDirectoryName(path)!;
-            // Windows: both places are inside the user's own profile, which other accounts cannot open
-            if (OperatingSystem.IsWindows()) Directory.CreateDirectory(dir);
+            // Windows: every place is inside the user's own profile, which other accounts cannot open
+            if (OperatingSystem.IsWindows())
+            {
+                Directory.CreateDirectory(dir);
+                if (Path.GetFileName(dir) == ".brain")
+                    try { new DirectoryInfo(dir).Attributes |= FileAttributes.Hidden; } catch { }
+            }
             else if (Path.TrimEndingDirectorySeparator(dir) == Path.TrimEndingDirectorySeparator(ControlPaths.FallbackDir()))
             {
                 // a shared place: another account could have made this folder first (to read, or answer in our place)
@@ -124,12 +156,21 @@ internal sealed class ControlServer : IDisposable
             s.Listen(16);
             var server = new ControlServer(browser, services, options, logs, s, path);
             _ = Task.Run(server.AcceptLoop);
-            BrowserController.Log("brain command: listening on " + path);
+            BrowserController.Log("brain command: listening on " + path
+                + (WinPackage.Name() is { } pkg ? " (this BrAIn runs inside the app package " + pkg + ")" : ""));
+            if (OperatingSystem.IsWindows())
+            {
+                // the socket file 1.21.0 left in the data folder: nothing listens there any more
+                var old = ControlPaths.OldWindowsSocket(ControlPaths.StoreDir());
+                if (!string.Equals(old, path, StringComparison.OrdinalIgnoreCase))
+                    try { File.Delete(old); } catch { }
+            }
             return server;
         }
         catch (Exception ex)
         {
-            BrowserController.Log("brain command: cannot listen on " + path + ": " + ex.Message);
+            BrowserController.Log("brain command: cannot listen on " + path + ": " + ControlClient.Describe(ex)
+                + (WinPackage.Name() is { } pkg ? " (this BrAIn runs inside the app package " + pkg + ")" : ""));
             return null;
         }
     }

@@ -431,7 +431,8 @@ Notes on the design:
   crashes. WebView2 environments sharing a folder share a browser process (which
   would break the per-instance debug port), so there is one BrAIn per profile:
   a second start hands over to the running one, and AI apps attach to it through
-  `BrAIn.exe mcp` (a Unix socket, `%LOCALAPPDATA%\BrAIn\brain.sock`). Only a
+  `BrAIn.exe mcp` (a Unix socket in `%USERPROFILE%\.brain\`: outside AppData, because an AI app
+  installed as an app package, such as Claude Desktop, cannot connect to a socket in there). Only a
   `--standalone` copy running next to it still gets a temporary per-process
   profile (`profile-<pid>`).
 

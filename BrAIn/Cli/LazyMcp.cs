@@ -61,6 +61,14 @@ internal static class LazyMcp
                 if (owed.Remove(id) && owed.Count == 0) answered.Set();
         }
 
+        // Windows keeps a log (brain.log): what this bridge could and could not reach is the first thing to look at when an AI
+        // app says BrAIn could not be opened
+        static void Note(string what)
+        {
+            if (OperatingSystem.IsWindows()) BrowserController.Log($"bridge {Environment.ProcessId}: {what}");
+        }
+        Note($"started for an AI app, {WinPackage.Describe()}; BrAIn is reached on {ControlPaths.Socket()}");
+
         var (options, services) = Listing();
         var feed = new Pipe();
         var server = McpServer.Create(new StreamServerTransport(feed.Reader.AsStream(), new LineSink(Emit), "brain-mcp", NullLoggerFactory.Instance),
@@ -73,8 +81,11 @@ internal static class LazyMcp
             Socket? s = null;
             try
             {
+                var socket = ControlPaths.Socket();
+                if (ControlClient.GetInfo() is null)
+                    Note($"a tool was called and no BrAIn answers on {socket} ({ControlClient.LastError ?? "no reply"}): starting BrAIn");
                 if (!ControlClient.EnsureRunning(quiet: true) || (s = ControlClient.TryConnect()) is null)
-                    throw new IOException("BrAIn is not answering");
+                    throw new IOException($"BrAIn is not answering on {socket} ({ControlClient.LastError ?? "no reply"})");
                 s.Send("mcp\n"u8);
                 fromBrain = ReadLines(new NetworkStream(s)).GetEnumerator();
                 if (initialize is not null)
@@ -106,15 +117,17 @@ internal static class LazyMcp
                     flying = mine;
                     live = s;
                 }
+                Note("attached to the BrAIn that answers on " + socket);
             }
             catch (Exception ex) // whatever it was: the calls get an answer, and the next one tries again
             {
                 Console.Error.WriteLine("brain mcp: " + ex.Message);
+                Note("could not reach BrAIn: " + ex.Message);
                 s?.Dispose();
                 lock (gate)
                 {
                     foreach (var q in queue)
-                        if (Failed(q) is { } answer) Emit(answer);
+                        if (Failed(q, ex.Message) is { } answer) Emit(answer);
                     queue.Clear();
                     opening = false; // the next call tries again
                     settled.Set();
@@ -154,6 +167,7 @@ internal static class LazyMcp
                 }
                 try { s.Dispose(); } catch { }
                 foreach (var id in lost) Emit(Lost(id));
+                Note("BrAIn closed the connection; the next tool call finds it or starts it again");
                 return;
             }
             // BrAIn was closed: end like a plain pipe does
@@ -277,8 +291,9 @@ internal static class LazyMcp
         catch (JsonException) { return null; }
     }
 
-    /// <summary>The answer to a tool call that never reached BrAIn.</summary>
-    private static byte[]? Failed(byte[] call)
+    /// <summary>The answer to a tool call that never reached BrAIn, with what went wrong (<paramref name="why"/>) so that the
+    /// AI app can pass it on.</summary>
+    private static byte[]? Failed(byte[] call, string? why = null)
     {
         if (JsonNode.Parse(call) is not JsonObject o || o["id"] is not { } id) return null;
         return Line(new JsonObject
@@ -290,7 +305,8 @@ internal static class LazyMcp
                 ["content"] = new JsonArray(new JsonObject
                 {
                     ["type"] = "text",
-                    ["text"] = "BrAIn could not be opened, so this tool did not run. Ask the user to open BrAIn, then try again.",
+                    ["text"] = "BrAIn could not be opened, so this tool did not run. Ask the user to open BrAIn, then try again."
+                        + (string.IsNullOrWhiteSpace(why) ? "" : " (What went wrong: " + why + (OperatingSystem.IsWindows() ? ". More in %LOCALAPPDATA%\\BrAIn\\brain.log" : "") + ")"),
                 }),
                 ["isError"] = true,
             },

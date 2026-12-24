@@ -2,6 +2,31 @@
 
 All notable changes to BrAIn. Releases and installers: https://github.com/GranTurismo/BrAIn/releases
 
+## 1.21.1 — 2026-12-24
+
+**Scope:** **Windows** only.
+
+### Fixed
+- **Claude Desktop could not reach the BrAIn that was open.** Every tool call ended in *BrAIn could not be opened*, although
+  BrAIn was running. Claude Desktop is installed as a Windows app package (MSIX), and Windows gives such an app, and every
+  program it starts (so also its `BrAIn.exe mcp`), its own view of `%LOCALAPPDATA%`. BrAIn's control socket was a file in
+  there (`%LOCALAPPDATA%\BrAIn\brain.sock`), and a Unix socket cannot be connected to through that view (`WSAEINVAL`, "An
+  invalid argument was supplied"). The socket is now in `%USERPROFILE%\.brain\`, outside AppData, where a packaged app
+  and everything else see the same file. That folder is as private as the old place: it is inside your own user folder.
+- **No more hidden BrAIns left behind.** When the bridge could not reach BrAIn it started one, which could not reach the
+  first one either and then started *next to it*: in the tray, with a temporary profile, signed out, and unreachable. Each
+  failed tool call left one more. A BrAIn that is started for the tray while another one holds the profile now ends instead,
+  and says why in the log. (Started by hand it still opens next to a stuck one, as before.)
+- A BrAIn started in the moment the previous one was still closing now waits for it and takes over, instead of giving up on
+  the profile after 20 seconds.
+
+### Changed
+- **The log says what the bridge did.** `%LOCALAPPDATA%\BrAIn\brain.log` now has a line when an AI app's bridge starts
+  (whether it runs inside an app package, and which socket it uses), when it attaches, and when it cannot, with the socket
+  error's name and number. The answer an AI app gets when BrAIn could not be opened carries the reason too.
+- New in CI: `scripts/windows/packaged-attach-test.ps1` runs the AI app's side inside a throwaway app package, which is the
+  case the 1.21.0 test did not cover.
+
 ## 1.21.0 — 2026-12-24
 
 **Scope:** almost all of it is **Windows**. Two additions are for **every platform**: trusted sites, and what AI apps are
