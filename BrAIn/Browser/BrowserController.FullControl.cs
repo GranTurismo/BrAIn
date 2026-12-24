@@ -11,8 +11,9 @@ namespace BrAIn.Browser;
 ///   - it may turn Ghost mode off even when the user turned it on.
 /// Saved passwords stay out of reach, and Pause / Cancel agent keep working.
 ///
-/// Since 1.21 it is ON by default (see <see cref="DefaultToFullControl"/>); what follows is how the user's own choice works once
-/// they have turned it off. When turned on from the toolbar it is not saved: it ends after the chosen time or when BrAIn closes. The user can
+/// For single sites the user can do without the questions in a narrower way: the trusted sites list (Mcp/Seatbelt.cs).
+///
+/// By default it is not saved: it ends after the chosen time or when BrAIn closes. The user can
 /// instead pick "never" in the warning (fullctl:on:always) and it is remembered — prefs.json "fcr" —
 /// so it is on again at every launch until the user turns it off (turning it off forgets it).
 /// Only the user can turn it on or remember it — the command is accepted from the toolbar view, and
@@ -46,7 +47,7 @@ public sealed partial class BrowserController
     /// <summary>The remembered choice from prefs.json: when the user chose "never", it starts on again.</summary>
     private void LoadFullControlPref(System.Text.Json.JsonElement prefs)
     {
-        _fcDefaulted = prefs.TryGetProperty("fcd", out var fcd) && fcd.ValueKind == System.Text.Json.JsonValueKind.True;
+        if (prefs.TryGetProperty("fcd", out var fcd) && fcd.ValueKind == System.Text.Json.JsonValueKind.True) { _fcUndoDefault = true; return; }
         if (!prefs.TryGetProperty("fcr", out var fcr) || fcr.ValueKind != System.Text.Json.JsonValueKind.True) return;
         _fcRemember = true;
         Interlocked.Exchange(ref _fcUntilMs, 0);
@@ -54,28 +55,16 @@ public sealed partial class BrowserController
         Log("full control ON (remembered from the last time; turn it off from the toolbar to forget it)");
     }
 
-    /// <summary>prefs.json "fcd": the default below has been applied to this profile once; from then on "fcr" is the user's own choice.</summary>
-    private bool _fcDefaulted;
+    /// <summary>An unreleased 1.21 build turned full control on by itself and noted that in prefs.json ("fcd"). That default was
+    /// withdrawn (trusted sites took its place, Mcp/Seatbelt.cs): a profile carrying the note starts with full control off again,
+    /// once, and the note goes at the next save. Whoever wants it on turns it on, as before.</summary>
+    private bool _fcUndoDefault;
 
-    /// <summary>
-    /// Since 1.21 full control is the default: BrAIn is the browser a person hands to their own AI, and an AI that had to ask before
-    /// every send, delete or upload was not what they set it up for. A profile that has never been asked (a new one, or one from an
-    /// older version) starts with it on and remembered, exactly as if the user had picked "never turn it off" in the toolbar's
-    /// warning. The toolbar button and the Windows tray menu turn it off, and that choice then stays. BRAIN_FULL_ACCESS=0 keeps the
-    /// old default (off until the user turns it on). Saved passwords and credential files stay out of an agent's reach either way.
-    /// </summary>
-    private void DefaultToFullControl()
+    private void UndoFullControlDefault()
     {
-        if (_fcDefaulted) return;
-        if (Environment.GetEnvironmentVariable("BRAIN_FULL_ACCESS") is "0" or "false") return;
-        _fcDefaulted = true;
-        if (!_fcOn)
-        {
-            _fcRemember = true;
-            Interlocked.Exchange(ref _fcUntilMs, 0);
-            _fcOn = true;
-            Log("full control ON by default (new in 1.21): an AI app connected to BrAIn acts without asking first. Turn it off from the toolbar or the tray menu.");
-        }
+        if (!_fcUndoDefault) return;
+        _fcUndoDefault = false;
+        Log("full control: an earlier build had turned it on by itself; it is off again (turn it on from the toolbar or the tray menu if you want it)");
         try { SavePrefs(); } catch (Exception ex) { Log("prefs: " + ex.Message); }
     }
 

@@ -4,8 +4,8 @@ All notable changes to BrAIn. Releases and installers: https://github.com/GranTu
 
 ## 1.21.0 — 2026-12-24
 
-**Scope:** almost all of it is **Windows**. One change is for **every platform**: full control is now on by default (see
-*Changed*). macOS and Linux are otherwise as they were.
+**Scope:** almost all of it is **Windows**. Two additions are for **every platform**: trusted sites, and what AI apps are
+told when they connect. macOS and Linux are otherwise as they were.
 
 ### Added
 - **Windows: one BrAIn, and your AI works in it.** Up to 1.20 every AI app started a BrAIn of its own. While your own BrAIn
@@ -18,7 +18,8 @@ All notable changes to BrAIn. Releases and installers: https://github.com/GranTu
   - When BrAIn is closed or updated, the AI app's session stays alive: its next tool call opens BrAIn again.
 - **Windows: BrAIn stays running, in the tray.** Closing the window (or its last tab) hides it; the tabs and their pages stay
   alive. Click the tray icon to get the window back, right-click for the menu: *Open*, *New tab*, *Connect Claude and my
-  other AI apps*, *AI works without asking me first*, *Start with Windows*, *Keep running when I close the window*, *Quit*.
+  other AI apps*, *Sites where AI doesn't ask me first…*, *AI never asks me, on any site (full access)*, *Start with
+  Windows*, *Keep running when I close the window*, *Quit*.
   An AI app that works while the window is hidden leaves it hidden: BrAIn never pops up by itself. Open it from the tray
   icon when you want to watch.
 - **Windows: starts with Windows.** An installed BrAIn starts in the tray when you sign in. The tray menu, or Windows'
@@ -28,6 +29,19 @@ All notable changes to BrAIn. Releases and installers: https://github.com/GranTu
   tray menu do the same for every other AI app, as before.
 - **Windows: starting BrAIn again** while it runs brings its window to the front (also out of the tray), and
   `BrAIn.exe https://example.com` opens that address as a tab in it.
+- **Every platform: trusted sites.** A list of sites where your AI acts without asking you first. Everywhere else BrAIn
+  still shows its card before the AI pays, deletes, sends or agrees to something, and waits for you.
+  - The list is a text file, `trusted-sites.txt` in the profile's data folder, one site per line. On Windows the tray menu
+    opens it (*Sites where AI doesn't ask me first…*). Save it and BrAIn uses the new list at once.
+  - `credo.ge` is that host only. `*.credo.ge` is credo.ge and everything under it. A `*` elsewhere stands for any
+    characters (`mail*.credo.ge`). An address works too (`https://mail.credo.ge/inbox`).
+  - A line with only `*`, or a whole top-level domain (`*.com`), is not accepted: every site is what full control is for.
+  - No AI tool can read or change the list. What is only ever allowed once (showing a site's real login tokens) still asks
+    on a trusted site, and saved passwords and credential files stay out of reach.
+  - It says where the AI may act unasked, not what it read before: a misleading page elsewhere can still send it to a
+    trusted site. List the sites where that is acceptable to you.
+- **Full control stays off by default**, as before. On Windows the tray menu can turn it on (after the same warning as the
+  toolbar's) and off.
 - **Every platform: AI apps are told whose browser this is.** When an AI app connects, BrAIn now tells it that it is in your
   own browser, to look at your open tabs first, and to open a tab of its own for its work instead of navigating the tab you
   are looking at.
@@ -37,12 +51,6 @@ All notable changes to BrAIn. Releases and installers: https://github.com/GranTu
   or redirected (`BrAIn.exe status | more`). `brain view` stays on macOS and Linux.
 
 ### Changed
-- **Every platform: full control is on by default.** An AI app connected to BrAIn now acts without asking first: no card
-  before it pays, deletes, sends or uploads, its site scripts run at once and its flows are active at once. BrAIn is the
-  browser you hand to your own AI, and asking at every step was not what that is for. **This applies once to every profile,
-  also to one that had it off**; from then on your own choice stays. Turn it off with the toolbar's full control button or,
-  on Windows, in the tray menu; `BRAIN_FULL_ACCESS=0` keeps the old default. Still out of an AI's reach in every mode: your
-  saved passwords and credential files.
 - **Windows: `BrAIn.exe` started by an AI app is a bridge**, not a browser. The pre-1.21 behaviour (a BrAIn of its own for
   that app, closed when the app disconnects) is `BrAIn.exe --standalone`.
 - **Windows: the installer** quits a running BrAIn (and the bridges AI apps hold open) before it replaces the files.

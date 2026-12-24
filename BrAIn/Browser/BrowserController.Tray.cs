@@ -119,8 +119,20 @@ public sealed partial class BrowserController
     }
 
     /// <summary>The tray's full access switch. It is the person's own click on the tray menu (no web page and no AI tool reaches that
-    /// menu); on, it is remembered like "never turn it off" in the toolbar's warning.</summary>
-    internal void TrayFullAccess(bool on) => SetFullControl(on, 0, remember: on);
+    /// menu). Turning it on shows the same warning as the toolbar does and is then remembered like "never turn it off" there.</summary>
+    internal void TrayFullAccess(bool on)
+    {
+        if (on && !ConfirmFullControlNatively(0, remember: true)) return;
+        SetFullControl(on, 0, remember: on);
+    }
+
+    /// <summary>The tray's trusted sites entry: the list (Mcp/Seatbelt.cs) opens in Notepad; BrAIn reads it again when it is saved.</summary>
+    internal void TrayEditTrustedSites()
+    {
+        var file = Belt.EnsureTrustedFile();
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("notepad.exe", "\"" + file + "\"") { UseShellExecute = true })?.Dispose(); }
+        catch (Exception ex) { Log("trusted sites: the list could not be opened (" + ex.Message + "): " + file); }
+    }
 
     internal void TrayConnectAi()
     {

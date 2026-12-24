@@ -295,7 +295,7 @@ internal static unsafe partial class WinTray
         });
     }
 
-    private const int CmdOpen = 1, CmdNewTab = 2, CmdConnect = 3, CmdFull = 4, CmdAutostart = 5, CmdKeep = 6, CmdQuit = 7;
+    private const int CmdOpen = 1, CmdNewTab = 2, CmdConnect = 3, CmdFull = 4, CmdAutostart = 5, CmdKeep = 6, CmdQuit = 7, CmdTrusted = 8;
 
     private static void Menu()
     {
@@ -311,7 +311,10 @@ internal static unsafe partial class WinTray
             AppendMenuW(menu, Text, CmdNewTab, "New tab");
             AppendMenuW(menu, Separator, 0, null);
             AppendMenuW(menu, Text, CmdConnect, "Connect Claude and my other AI apps");
-            AppendMenuW(menu, Text | (b.FullControl ? Checked : 0), CmdFull, "AI works without asking me first (full access)");
+            var trusted = 0;
+            try { trusted = b.Belt.TrustedSites.Count; } catch { }
+            AppendMenuW(menu, Text, CmdTrusted, "Sites where AI doesn't ask me first" + (trusted > 0 ? " (" + trusted + ")" : "") + "…");
+            AppendMenuW(menu, Text | (b.FullControl ? Checked : 0), CmdFull, "AI never asks me, on any site (full access)");
             AppendMenuW(menu, Separator, 0, null);
             AppendMenuW(menu, Text | (AutostartOn ? Checked : 0), CmdAutostart, "Start with Windows");
             AppendMenuW(menu, Text | (KeepRunning ? Checked : 0), CmdKeep, "Keep running when I close the window");
@@ -328,6 +331,7 @@ internal static unsafe partial class WinTray
                 case CmdNewTab: Do(x => x.TrayNewTab()); break;
                 case CmdConnect: Do(x => x.TrayConnectAi()); break;
                 case CmdFull: Do(x => x.TrayFullAccess(!x.FullControl)); break;
+                case CmdTrusted: Do(x => x.TrayEditTrustedSites()); break;
                 case CmdAutostart:
                     try { SetAutostart(!AutostartOn, remember: true); }
                     catch (Exception ex) { BrowserController.Log("tray: start with Windows: " + ex.Message); }

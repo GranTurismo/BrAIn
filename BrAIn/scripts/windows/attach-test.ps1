@@ -10,6 +10,7 @@
       first one's tab and the cookie set there
     - starting BrAIn again with an address opens it in the running one and exits
     - after BrAIn quits, the same bridge finds (starts) it again on the next tool call
+    - on a trusted site (trusted-sites.txt) a risky click is not held up; on any other site it waits for the person
   Run it on a machine where no BrAIn you care about is open: it quits the running one.
 #>
 param([string]$Exe = "out\BrAIn.exe")
@@ -98,6 +99,14 @@ try {
   Start-Sleep 1
   $st = Run-Cli @('status') 30
   Check 'status says BrAIn is not running' ($st.Code -eq 3) "exit $($st.Code): $($st.Text)"
+  # the person's list of sites where the AI is not asked first: one good line, one that is too broad to be accepted
+  $store = Join-Path $env:LOCALAPPDATA 'BrAIn'
+  New-Item -ItemType Directory -Force $store | Out-Null
+  Set-Content -Path (Join-Path $store 'trusted-sites.txt') -Value "# attach test`n*.example.com`n*`n" -Encoding utf8
+  # a button every site would want asked about, and a way to tell that it was pressed
+  $riskyButton = @'
+document.body.innerHTML = '<button id="risky" onclick="document.title=\'pressed\'">Delete account</button>'; 'made'
+'@
 
   # --- an AI app opens its session: no browser starts for that
   $b1 = Start-Bridge @('mcp')
@@ -116,6 +125,12 @@ try {
   Check 'status says BrAIn is running' (($st.Code -eq 0) -and ($st.Text -match 'is running')) "exit $($st.Code): $($st.Text)"
   $ck = Call $b1 'browser_evaluate' @{ script = "document.cookie = 'attachtest=yes; max-age=3600; path=/'; document.cookie" }
   Check 'a cookie is set in the first app''s tab' ((-not $ck.IsError) -and ($ck.Text -match 'attachtest=yes')) $ck.Text
+  # --- a trusted site: the risky click goes through without a question
+  $mk = Call $b1 'browser_evaluate' @{ script = $riskyButton }
+  $press = Call $b1 'browser_click' @{ element = 'css:#risky' } 40
+  $title = Call $b1 'browser_evaluate' @{ script = 'document.title' }
+  Check 'on a trusted site a risky click is not held up' ((-not $press.IsError) -and ($title.Text -match 'pressed')) "made: $($mk.Text) | click: $($press.Text) | title: $($title.Text)"
+  $null = Call $b1 'browser_navigate' @{ url = 'https://example.com/' } 120
   $shot = Call $b1 'browser_screenshot' @{} 90
   Check 'a screenshot comes back' ((-not $shot.IsError) -and ($shot.Images -ge 1)) $shot.Text
 
@@ -165,6 +180,16 @@ try {
   $show = Run-Cli @('show') 30
   Check 'the window comes back from the tray' ($show.Code -eq 0) "exit $($show.Code): $($show.Text)"
 
+  # --- any other site: the same click waits for the person (nobody answers here, so it is still waiting when BrAIn quits below)
+  $other = Call $b1 'browser_new_tab' @{ url = 'https://example.org/' } 120
+  $otherId = [regex]::Match($other.Text, 'tab ([0-9a-f]{8})').Groups[1].Value
+  $mk = Call $b1 'browser_evaluate' @{ script = $riskyButton; tab = $otherId }
+  $b2.Id++
+  Send-Msg $b2 @{ jsonrpc = '2.0'; id = $b2.Id; method = 'tools/call'; params = @{ name = 'browser_click'; arguments = @{ element = 'css:#risky'; tab = $otherId } } }
+  Start-Sleep 5
+  $held = Call $b1 'browser_click' @{ element = 'css:#risky'; tab = $otherId } 40
+  Check 'on a site that is not trusted the risky click waits for the person' ($held.IsError -and ($held.Text -match 'asking the user to approve')) "made: $($mk.Text) | second click: $($held.Text)"
+
   # --- BrAIn quits (tray Quit, an update): the app's session lives on and finds it again
   $stop = Run-Cli @('stop') 60
   Check 'stop ends BrAIn' ($stop.Code -eq 0) "exit $($stop.Code): $($stop.Text)"
@@ -195,7 +220,8 @@ finally {
 $log = Join-Path $env:LOCALAPPDATA 'BrAIn\brain.log'
 if (Test-Path $log) {
   $text = Get-Content $log -Raw
-  Check 'full control is on by default' ($text -match 'full control ON') ''
+  Check 'full control is off unless the person turns it on' (-not ($text -match 'full control ON')) ''
+  Check 'the trusted sites list was read, and the line that is too broad refused' ($text -match 'trusted sites: \*\.example\.com; not accepted: \*') ''
   Check 'it started in the tray' ($text -match 'started in the tray') ''
   Check 'an AI app at work never brought the window up by itself' (-not ($text -match 'an AI app is using it')) ''
   Check 'the log shows the window going to the tray and coming back' (($text -match 'tray: window hidden') -and ($text -match 'tray: window shown\r?\n')) ''

@@ -160,8 +160,9 @@ the self-updater; see `scripts/linux/README.md`), and `.github/workflows/linux-s
 On Windows BrAIn is one program that keeps running, and AI apps attach to it:
 
 - **It lives in the tray.** Closing the window (or its last tab) only hides it: tabs and pages stay alive. Click the tray
-  icon to bring the window back; right-click for *Open*, *New tab*, *Connect Claude and my other AI apps*, *AI works without
-  asking me first*, *Start with Windows*, *Keep running when I close the window* and *Quit*.
+  icon to bring the window back; right-click for *Open*, *New tab*, *Connect Claude and my other AI apps*, *Sites where AI
+  doesn't ask me first…* (see [Trusted sites](#trusted-sites--where-your-ai-doesnt-have-to-ask)), *AI never asks me, on any
+  site (full access)*, *Start with Windows*, *Keep running when I close the window* and *Quit*.
 - **It starts with Windows** (an installed copy; `BrAIn.exe --background` is what Windows runs). Turn it off in the tray
   menu or on Windows' own *Startup apps* page.
 - **AI apps work in your browser.** Their entry runs `BrAIn.exe mcp`, a small bridge to the BrAIn that is open, so the AI has
@@ -606,14 +607,35 @@ stays in the page's memory, and a call made from that page sends the value the s
 itself sent. If a call needs a token the page has not sent yet, BrAIn loads the site in a
 helper tab (closed afterwards) so the site's own start-up requests provide it.
 
-### Full control is the default
+### Trusted sites — where your AI doesn't have to ask
 
-Since 1.21 an AI app connected to BrAIn **acts without asking first**: no approval card before it pays, deletes, sends or
-uploads, its site scripts run at once and its saved flows are active at once. Where the sections above say something waits
-for your approval, that is how it works after you turn full control **off**: with the toolbar's full control button, or on
-Windows in the tray menu (*AI works without asking me first*). `BRAIN_FULL_ACCESS=0` starts new profiles with it off. In
-every mode your saved passwords and credential files stay out of an AI's reach, and Pause / Cancel agent keep working.
-Websites can contain hidden instructions that mislead an AI: with full control on, what it does there is done as you.
+By default BrAIn asks you before an AI pays, deletes, sends or agrees to something (the Seatbelt card), on every site.
+For the sites where you don't want to be asked, keep a list: `trusted-sites.txt` in the profile's data folder
+(`%LOCALAPPDATA%\BrAIn` on Windows, where the tray menu's *Sites where AI doesn't ask me first…* opens it;
+`~/Library/Application Support/BrAIn` on macOS; `~/.local/share/BrAIn` on Linux). One site per line; BrAIn reads the file
+again whenever you save it.
+
+```
+credo.ge            only credo.ge itself
+*.credo.ge          credo.ge and everything under it: mail.credo.ge, a.b.credo.ge
+mail*.credo.ge      a * elsewhere stands for any characters: mail.credo.ge, mail2.credo.ge
+# a note
+```
+
+- On a listed site the questions are skipped for risky clicks and Enter, for scripts that do the same, and for learned site
+  API calls that change data. A frame from another site inside a trusted page is not trusted.
+- An address is accepted (`https://mail.credo.ge/inbox` means `mail.credo.ge`); ports are ignored. A line with only `*`, or
+  a whole top-level domain (`*.com`), is refused: every site is what full control is for. Be careful with a `*` that is not
+  at the start: `intranet.*` also matches `intranet.somebody-else.com`.
+- What still asks or is refused there: showing a site's real login tokens and cookies (allowed once at a time), credential
+  files, saved passwords.
+- No AI tool can read or change the list.
+- **What it does not protect against:** the list says where an AI may act unasked, not what it read before. A page on
+  another site with hidden instructions can still send the AI to a trusted site and have it act there. Put sites on the
+  list where that is acceptable; leave your bank off it.
+
+**Full control** (the toolbar button, or the Windows tray menu) is the same for every site at once, plus agent scripts and
+flows that are live at once. It is off unless you turn it on.
 
 ### Agent indicator & pause
 

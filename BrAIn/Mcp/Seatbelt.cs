@@ -67,6 +67,7 @@ public sealed class Seatbelt
     {
         if (_mode != ModeAsk) return null;
         var host = HostOf(null, url);
+        if (Trusts(host)) return null;
         lock (_lock)
             if (host.Length > 0 && _siteUntil.TryGetValue(host, out var until) && until > DateTime.UtcNow) return null;
         return JsWords;
@@ -109,6 +110,7 @@ public sealed class Seatbelt
     public Seatbelt(string storeDir)
     {
         _file = Path.Combine(storeDir, "belt.json");
+        _trustedFile = Path.Combine(storeDir, TrustedFileName);
         try
         {
             if (File.Exists(_file) && JsonNode.Parse(File.ReadAllText(_file)) is JsonObject o
@@ -294,6 +296,9 @@ public sealed class Seatbelt
         var host = HostOf(facts?.Host, url);
         var why = Classify(tool, loc, facts, url);
         if (why is null) return null;
+        // (the host is the frame's the click lands in when the page helper could tell: another site's frame inside a trusted page
+        // is not trusted)
+        if (Trusts(host)) return null;
 
         lock (_lock)
         {
@@ -316,6 +321,9 @@ public sealed class Seatbelt
     {
         if (_mode != ModeAsk) return null;
         host = (host ?? "").ToLowerInvariant();
+        // a trusted site: no question for what could also be allowed for ten minutes there. What is only ever allowed once (showing the
+        // real tokens and cookies of its traffic, a clipboard read) still asks.
+        if (!once && Trusts(host)) return null;
         var key = category is null || host.Length == 0 ? host : host + "!" + category;
         lock (_lock)
         {
@@ -503,6 +511,176 @@ public sealed class Seatbelt
                     up = p.UpFolders is null ? null : new { folders = p.UpFolders.Select(Short).ToArray(), note = p.UpNote },
                 }).ToArray(),
             };
+    }
+
+    // ---------------------------------------------------------------- trusted sites
+
+    /// <summary>
+    /// Trusted sites: the user's own list of sites where an AI agent acts without being asked first. On a site that matches, the
+    /// questions this class would ask there are skipped: a click or Enter that looks like paying, deleting, sending or agreeing, a
+    /// script that does the same, a learned site API call that changes data. Everything else is as on any site: what is only ever
+    /// allowed once still asks, credential files are refused, saved passwords stay out of reach.
+    ///
+    /// The list is a text file in the profile's folder (<see cref="TrustedFileName"/>), one site per line, read again whenever it
+    /// changes, so the user edits it in any editor (the Windows tray menu opens it). No MCP tool reads or writes it: an agent
+    /// cannot add a site to it.
+    ///   credo.ge          that host only
+    ///   *.credo.ge        credo.ge and every host under it
+    ///   mail*.credo.ge    elsewhere a * stands for any run of characters
+    /// An address is accepted too (https://mail.credo.ge/inbox means mail.credo.ge); the port is ignored. A line that is nothing
+    /// but wildcards, or a wildcard over a whole top-level domain (*.com), is not accepted: every site is what full control is for.
+    /// What it does not do: it says where an agent may act unasked, not what it read before. A page elsewhere that misleads the agent
+    /// can still send it to a trusted site, so the list is for sites where an unasked action is acceptable to the user.
+    /// </summary>
+    public const string TrustedFileName = "trusted-sites.txt";
+
+    private readonly string _trustedFile;
+    private string[] _trusted = [];
+    private DateTime _trustedStamp = DateTime.MinValue;
+    private long _trustedChecked = -100_000;
+    private readonly object _trustedLock = new();
+
+    /// <summary>The file the user edits.</summary>
+    public string TrustedFile => _trustedFile;
+
+    /// <summary>The patterns in force, as normalised.</summary>
+    public IReadOnlyList<string> TrustedSites { get { RefreshTrusted(); return _trusted; } }
+
+    /// <summary>The user trusts this host: the agent is not asked first there.</summary>
+    public bool Trusts(string? host)
+    {
+        if (string.IsNullOrWhiteSpace(host)) return false;
+        RefreshTrusted();
+        var list = _trusted;
+        if (list.Length == 0) return false;
+        var h = host.Trim().ToLowerInvariant();
+        var port = h.LastIndexOf(':');
+        if (port > 0 && port < h.Length - 1 && h[(port + 1)..].All(char.IsAsciiDigit)) h = h[..port]; // (a page reports host:port)
+        h = AsciiHost(h.TrimEnd('.'));
+        foreach (var p in list)
+            if (TrustMatches(p, h)) return true;
+        return false;
+    }
+
+    /// <summary>Reads the file again when it changed (looked at once a second at most; a missing file is an empty list).</summary>
+    private void RefreshTrusted()
+    {
+        var now = Environment.TickCount64;
+        if (now - Interlocked.Read(ref _trustedChecked) < 1000) return;
+        lock (_trustedLock)
+        {
+            if (now - _trustedChecked < 1000) return;
+            Interlocked.Exchange(ref _trustedChecked, now);
+            try
+            {
+                var info = new FileInfo(_trustedFile);
+                var stamp = info.Exists ? info.LastWriteTimeUtc : DateTime.MinValue;
+                if (stamp == _trustedStamp) return;
+                _trustedStamp = stamp;
+                var ok = new List<string>();
+                var bad = new List<string>();
+                if (info.Exists)
+                    foreach (var raw in File.ReadAllLines(_trustedFile))
+                    {
+                        var line = raw.Trim();
+                        if (line.Length == 0 || line[0] == '#') continue;
+                        if (TrustPattern(line) is { } p) { if (!ok.Contains(p)) ok.Add(p); }
+                        else bad.Add(line.Length > 60 ? line[..60] + "…" : line);
+                    }
+                _trusted = [.. ok];
+                BrAIn.Browser.BrowserController.Log("trusted sites: " + (ok.Count == 0 ? "none" : string.Join(", ", ok))
+                    + (bad.Count == 0 ? "" : "; not accepted: " + string.Join(", ", bad)));
+            }
+            catch (Exception ex)
+            {
+                // a file that cannot be read trusts nothing
+                _trusted = [];
+                BrAIn.Browser.BrowserController.Log("trusted sites: the list could not be read (" + ex.Message + "), so no site is trusted");
+            }
+        }
+    }
+
+    /// <summary>One line of the file as a pattern, or null when it is not one this list accepts.</summary>
+    internal static string? TrustPattern(string line)
+    {
+        var s = line;
+        var note = s.IndexOf('#');
+        if (note >= 0) s = s[..note];
+        s = s.Trim().ToLowerInvariant();
+        var scheme = s.IndexOf("://", StringComparison.Ordinal);
+        if (scheme >= 0) s = s[(scheme + 3)..];
+        var end = s.IndexOfAny(['/', '?']);
+        if (end >= 0) s = s[..end];
+        var at = s.LastIndexOf('@');
+        if (at >= 0) s = s[(at + 1)..];
+        var colon = s.LastIndexOf(':');
+        if (colon >= 0 && colon < s.Length - 1 && s[(colon + 1)..].All(char.IsAsciiDigit)) s = s[..colon];
+        s = s.Trim('.');
+        if (s.Length is 0 or > 253 || s.Contains("..", StringComparison.Ordinal)) return null;
+        foreach (var c in s)
+            if (!(char.IsLetterOrDigit(c) || c is '-' or '.' or '*' or '_')) return null;
+        s = string.Join('.', s.Split('.').Select(label => label.Contains('*') ? label : AsciiHost(label)));
+        // too broad for this list: nothing but wildcards, or a wildcard over a whole top-level domain
+        var rest = s.StartsWith("*.", StringComparison.Ordinal) ? s[2..] : s;
+        if (rest.Replace("*", "").Replace(".", "").Length == 0) return null;
+        if (s.StartsWith("*.", StringComparison.Ordinal) && !rest.Contains('.') && rest != "localhost") return null;
+        return s;
+    }
+
+    /// <summary>Does a pattern from <see cref="TrustPattern"/> cover this host (lower case, punycode)?</summary>
+    internal static bool TrustMatches(string pattern, string host)
+    {
+        if (host.Length == 0) return false;
+        if (!pattern.Contains('*')) return host == pattern;
+        if (pattern.StartsWith("*.", StringComparison.Ordinal) && !pattern.AsSpan(2).Contains('*'))
+        {
+            // *.credo.ge: the site itself and everything under it
+            var site = pattern[2..];
+            return host == site || host.EndsWith("." + site, StringComparison.Ordinal);
+        }
+        var rx = "^" + string.Join("[a-z0-9._-]*", pattern.Split('*').Select(Regex.Escape)) + "$";
+        try { return Regex.IsMatch(host, rx, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)); }
+        catch (RegexMatchTimeoutException) { return false; }
+    }
+
+    /// <summary>A host name (or one label of it) the way pages report it: international names in their xn-- form.</summary>
+    private static string AsciiHost(string host)
+    {
+        if (host.All(char.IsAscii)) return host;
+        try { return new System.Globalization.IdnMapping().GetAscii(host); }
+        catch (ArgumentException) { return host; }
+    }
+
+    /// <summary>Makes the file when there is none, with the explanation the user reads when they open it. Returns its path.</summary>
+    public string EnsureTrustedFile()
+    {
+        try
+        {
+            if (!File.Exists(_trustedFile))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_trustedFile)!);
+                File.WriteAllText(_trustedFile, string.Join(Environment.NewLine,
+                    "# BrAIn: sites where your AI may act without asking you first.",
+                    "#",
+                    "# On every other site BrAIn shows you a card before the AI pays, deletes, sends or agrees to something,",
+                    "# and waits for your answer. On the sites listed here it does not ask.",
+                    "# One site per line. Save the file and BrAIn uses the new list at once (no restart).",
+                    "#",
+                    "#   credo.ge            only credo.ge itself",
+                    "#   *.credo.ge          credo.ge and everything under it: mail.credo.ge, a.b.credo.ge",
+                    "#   mail*.credo.ge      a * elsewhere stands for any characters: mail.credo.ge, mail2.credo.ge",
+                    "#",
+                    "# Careful with a * that is not at the start: intranet.* also matches intranet.somebody-else.com.",
+                    "# Every site (a line with only *) is not accepted here: that is \"full access\" in the tray menu.",
+                    "# List only sites where it is fine for the AI to act on its own. A misleading page elsewhere can",
+                    "# still send the AI to a site on this list.",
+                    "# Lines that start with # are notes.",
+                    "",
+                    ""));
+            }
+        }
+        catch (Exception ex) { BrAIn.Browser.BrowserController.Log("trusted sites: the list could not be created: " + ex.Message); }
+        return _trustedFile;
     }
 
     private static string HostOf(string? factsHost, string? url)
